@@ -4,7 +4,7 @@ A purchasing workspace that connects employee requests, budget-safe approvals, p
 
 [Native application URL](https://procuredesk-xi.vercel.app) · [Source](https://github.com/nirajmohabey/procuredesk) · [Native hosting and verification status](docs/NATIVE_VERCEL.md) · [Operator handoff](docs/OPERATOR_HANDOFF.md)
 
-**Current source:** native Next.js App Router on the Node.js runtime, with Neon PostgreSQL and a first-party browser-private demo session. The Vercel application serves its own interface and API; it does not redirect visitors to Sites or require ChatGPT, Google, or another external account. **Native deployment promotion and hosted acceptance are pending verification.** The release receipt must identify the verified commit and deployment before these are marked complete.
+The native demo runs on Vercel with Next.js and Neon PostgreSQL. Open it in your browser to explore a private purchasing workspace without creating an account. The production acceptance run passed on November 24, 2026. The [release record](docs/NATIVE_VERCEL.md) identifies the tested commit and deployment and documents the browser, HTTP, and database checks.
 
 Opening the application creates an isolated demo workspace for that browser. A signed, HttpOnly cookie retains access for 30 days. Another browser has a separate workspace; clearing the site's cookies or allowing access to expire loses access to the previous demo workspace. The four selectable personas are fictional roles within that workspace, not real colleagues or company accounts.
 
