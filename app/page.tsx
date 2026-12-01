@@ -55,7 +55,59 @@ function BudgetBar({ budget, compact = false }: { budget: Budget; compact?: bool
   return <div className={`budget-row ${compact ? "compact" : ""}`}><div className="budget-row-top"><span><span className={`department-icon department-${budget.department.toLowerCase()}`}>{budget.department.slice(0, 1)}</span><strong>{budget.department}</strong></span><span><b>{money(budget.spentCents + budget.reservedCents, false)}</b><span className="muted"> / {money(budget.limitCents, false)}</span></span></div><div className="budget-bar" role="img" aria-label={`${budget.department}: ${money(budget.spentCents)} spent, ${money(budget.reservedCents)} reserved, ${money(budget.limitCents - budget.spentCents - budget.reservedCents)} available`}><span className="bar-spent" style={{ width: `${spent}%` }} /><span className="bar-reserved" style={{ width: `${reserved}%` }} /></div><div className="budget-row-bottom"><span>{money(budget.limitCents - budget.spentCents - budget.reservedCents, false)} available</span><span>{Math.round(spent + reserved)}% allocated</span></div></div>;
 }
 
+function startPortfolioDemoMetrics() {
+  const receiver = "https://portfolio-niraj-mohabeys-projects.vercel.app";
+  if (location.origin !== "https://procuredesk-xi.vercel.app" || navigator.doNotTrack === "1" ||
+      ("globalPrivacyControl" in navigator && navigator.globalPrivacyControl === true)) return;
+  let clientId: string | null;
+  try {
+    if (localStorage.getItem("portfolio.analytics.excluded") === "1") return;
+    clientId = localStorage.getItem("portfolio.demo.client");
+    if (!clientId || !/^[a-f0-9-]{36}$/.test(clientId)) {
+      clientId = crypto.randomUUID();
+      localStorage.setItem("portfolio.demo.client", clientId);
+    }
+  } catch { return; }
+
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.title = "Anonymous demo statistics";
+  frame.referrerPolicy = "no-referrer";
+  frame.src = receiver + "/demo-metrics.html";
+  const pending: string[] = [];
+  let ready = false;
+  function sendAction(action: string) {
+    frame.contentWindow?.postMessage({ channel: "portfolio-demo-v1", type: "action", action }, receiver);
+  }
+  frame.addEventListener("load", () => {
+    frame.contentWindow?.postMessage({
+      channel: "portfolio-demo-v1", type: "open", clientId,
+      fromPortfolio: document.referrer.startsWith(receiver + "/")
+    }, receiver);
+    ready = true;
+    pending.splice(0).forEach(sendAction);
+  }, { once: true });
+  function record(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    const control = event.target.closest("button, a");
+    if (!(control instanceof HTMLElement)) return;
+    const targets: Record<string, string> = { "Overview": "overview", "Requests": "requests", "Approvals": "approvals", "Budgets": "budgets", "Purchase orders": "orders", "Activity": "activity", "Reliability lab": "lab", "Help & product guide": "open_guide", "How it works": "open_guide", "New request": "new_request" };
+    const label = (control.matches(".nav-item") ? control.querySelector("span")?.textContent : control.textContent)?.trim() || "";
+    if (!Object.prototype.hasOwnProperty.call(targets, label)) return;
+    const action = targets[label];
+    if (ready) sendAction(action);
+    else if (pending.length < 20) pending.push(action);
+  }
+  document.addEventListener("click", record, true);
+  document.body.appendChild(frame);
+  return () => {
+    document.removeEventListener("click", record, true);
+    frame.remove();
+  };
+}
+
 export default function Home() {
+  useEffect(startPortfolioDemoMetrics, []);
   const [view, setView] = useState<View>("overview");
   const [org, setOrg] = useState("atlas");
   const [actorId, setActorId] = useState("alex");
