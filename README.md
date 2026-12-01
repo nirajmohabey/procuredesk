@@ -1,14 +1,10 @@
 # ProcureDesk
 
-A purchasing workspace that connects employee requests, budget-safe approvals, purchase orders, and simulated receipts.
+A purchasing demo where you can submit a request, approve it against a department budget, and follow the purchase order through receipt.
 
-[Native application URL](https://procuredesk-xi.vercel.app) · [Source](https://github.com/nirajmohabey/procuredesk) · [Native hosting and verification status](docs/NATIVE_VERCEL.md) · [Operator handoff](docs/OPERATOR_HANDOFF.md)
+[Open ProcureDesk](https://procuredesk-xi.vercel.app) · [Hosting and database setup](docs/NATIVE_VERCEL.md) · [Operator guide](docs/OPERATOR_HANDOFF.md)
 
-The native demo runs on Vercel with Next.js and Neon PostgreSQL. Open it in your browser to explore a private purchasing workspace without creating an account. The production acceptance run passed on November 24, 2026. The [release record](docs/NATIVE_VERCEL.md) identifies the tested commit and deployment and documents the browser, HTTP, and database checks.
-
-Opening the application creates an isolated demo workspace for that browser. A signed, HttpOnly cookie retains access for 30 days. Another browser has a separate workspace; clearing the site's cookies or allowing access to expire loses access to the previous demo workspace. The four selectable personas are fictional roles within that workspace, not real colleagues or company accounts.
-
-The new PostgreSQL deployment starts with fresh sample data. Existing Sites/D1 workspaces remain on the historical Sites deployment; there is no silent identity or data migration.
+Opening the demo creates a private workspace with sample data and four fictional roles. You can switch roles to see both sides of an approval. A signed, HttpOnly cookie gives that browser access for 30 days. Clearing the cookie or using another browser starts a separate workspace.
 
 ## Run locally
 
