@@ -1,0 +1,22 @@
+.report { max-width: 840px; margin: 0 auto; padding: 2rem clamp(1.25rem,5vw,3rem) 4rem; color: #18362c; }
+.report nav,.report footer,.note,.report caption { color: #496454; font-size: .9rem; }
+.report nav { display: flex; align-items: baseline; gap: .65rem; }
+.report a { color: #225d43; text-decoration: underline; text-underline-offset: .2em; }
+.report a:focus-visible { outline: 3px solid #397e5b; outline-offset: 4px; }
+.report header { padding: 3.7rem 0 2.4rem; }
+.kicker { color: #3b6a4d; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .11em; }
+.report h1 { max-width: 18ch; font-size: clamp(2.3rem,6vw,3.8rem); line-height: 1.02; letter-spacing: -.045em; margin: .8rem 0 1.1rem; }
+.report h2 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 1rem; }
+.report p,.report li { line-height: 1.65; margin-bottom: .9rem; }
+.report .action { display: inline-block; margin-top: .65rem; padding: .7rem 1rem; font-weight: 600; color: white; background: #23513d; border-radius: .45rem; text-decoration: none; }
+.report section { padding: 1.65rem 0; border-top: 1px solid #c8d6cc; }
+.report table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .95rem; }
+.report caption { text-align: left; margin-bottom: 1rem; }
+.report th,.report td { padding: .7rem .5rem; border-bottom: 1px solid #d5e1d9; text-align: right; }
+.report th:first-child { text-align: left; }
+.report thead { background: #e8f0e9; }
+.report ol { padding-left: 1.4rem; }
+.report li { padding-left: .35rem; }
+.links { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; font-weight: 600; }
+.report footer { border-top: 1px solid #c8d6cc; padding-top: 1.2rem; }
+@media (max-width: 480px) { .report header { padding-top: 2.5rem; } .report th,.report td { padding: .6rem .25rem; } }

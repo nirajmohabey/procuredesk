@@ -1,9 +1,11 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {Worker} from 'node:worker_threads';
 import {createPostgresDatabase} from '../src/server/postgres.ts';
 import * as service from '../src/server/service.ts';
+import {publishDispatchBatch} from '../src/server/queue-dispatch.ts';
 
 try{process.loadEnvFile?.('.env.local');}catch(error){if(error.code!=='ENOENT')throw error;}
 const connectionString=process.env.POSTGRES_TEST_DATABASE_URL||process.env.DATABASE_URL_UNPOOLED||process.env.DATABASE_URL;
@@ -11,6 +13,54 @@ if(!connectionString)throw new Error('Set POSTGRES_TEST_DATABASE_URL or the dedi
 const db=createPostgresDatabase(connectionString),owners=new Set();
 const key=()=>randomUUID();
 after(async()=>{try{for(const owner of owners)await db.prepare('DELETE FROM workspaces WHERE owner=?').bind(owner).run();}finally{await db.close();}});
+
+test('PG11: outbox publication survives interrupted sends, partial acceptance and explicit requeue', async () => {
+  // The relay scans all workspaces. Give it a fresh schema containing only this test's jobs.
+  const schema = 'pd_relay_' + randomUUID().replaceAll('-', '');
+  const target = new URL(connectionString);
+  target.searchParams.set('options', '-csearch_path=' + schema);
+  const isolated = createPostgresDatabase(target.toString());
+  await db.pool.query('CREATE SCHEMA ' + schema);
+  try {
+    for (const migration of ['0001_initial.sql', '0002_outbox_publication.sql']) {
+      await isolated.pool.query(await readFile(new URL('../postgres/' + migration, import.meta.url), 'utf8'));
+    }
+    const atlas = await service.ensureWorkspace(isolated, 'relay-owner', 'atlas');
+    const nova = await service.ensureWorkspace(isolated, 'relay-owner', 'nova');
+    const acceptAll = async entries => entries.map(item => item.Id);
+    const batch = fn => publishDispatchBatch(isolated, fn);
+    const marker = scope => isolated.prepare('SELECT queue_generation,queue_published_at FROM outbox WHERE scope=? AND id=?').bind(scope, 'JOB-1039').first();
+    let initialMessages;
+    await assert.rejects(batch(async entries => {
+      initialMessages = entries.map(x => x.MessageBody);
+      throw new Error('Lost response after transport accepted the batch');
+    }), /Lost response/);
+    assert.equal((await marker(atlas)).queue_published_at, null);
+    assert.equal((await marker(nova)).queue_published_at, null);
+    assert.deepEqual(await batch(async entries => {
+      assert.deepEqual(entries.map(x => x.MessageBody), initialMessages);
+      return [entries.find(x => JSON.parse(x.MessageBody).scope === atlas).Id];
+    }), { candidates: 2, published: 1, failed: 1 });
+    assert.ok((await marker(atlas)).queue_published_at);
+    assert.equal((await marker(nova)).queue_published_at, null);
+    assert.deepEqual(await batch(acceptAll), { candidates: 1, published: 1, failed: 0 });
+    assert.deepEqual(await batch(() => assert.fail('Delivered publications must stop polling')), { candidates: 0, published: 0, failed: 0 });
+    await isolated.prepare("UPDATE outbox SET status='failed',attempts=5 WHERE scope=? AND id='JOB-1039'").bind(atlas).run();
+    const retry = () => service.executeAction(isolated, 'relay-owner', { action: 'retry', actor: 'alex', org: 'atlas', jobId: 'JOB-1039' }, randomUUID());
+    await retry();
+    assert.deepEqual(await marker(atlas), { queue_generation: 1, queue_published_at: null });
+    await batch(async entries => {
+      await isolated.prepare("UPDATE outbox SET status='failed',attempts=5 WHERE scope=? AND id='JOB-1039'").bind(atlas).run();
+      await retry();
+      return entries.map(item => item.Id);
+    });
+    assert.deepEqual(await marker(atlas), { queue_generation: 2, queue_published_at: null });
+    assert.deepEqual(await batch(acceptAll), { candidates: 1, published: 1, failed: 0 });
+  } finally {
+    await isolated.close();
+    await db.pool.query('DROP SCHEMA ' + schema + ' CASCADE');
+  }
+});
 
 async function race(argsList,options={}){
  const barrier=new SharedArrayBuffer(4),signal=new Int32Array(barrier);let ready=0;

@@ -1,6 +1,7 @@
 name: Verify ProcureDesk
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -32,9 +33,34 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix aws --no-audit --no-fund
+      - run: npm --prefix aws run package
       - run: npm run typecheck
       - run: npm test
       - run: npm run db:migrate:postgres
       - run: npm run test:postgres
       - run: npm run build
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --abort-on-container-exit --exit-code-from drill
+      - if: always()
+        run: docker compose down --volumes
+  aws-design:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.12.2
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false -lockfile=readonly
+      - run: terraform validate
+      - run: terraform test
 
