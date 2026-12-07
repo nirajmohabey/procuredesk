@@ -45,6 +45,19 @@ def inspect_worker(container, revision, expected_exit):
     return {"sourceCommit": revision, "imageId": image, "exitCode": expected_exit, "log": records}
 
 
+def kill_after_acceptance(container):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if output("docker", "inspect", "-f", "{{.State.Running}}", container) != "true":
+            raise RuntimeError("Candidate exited before the external kill: " + output("docker", "logs", container))
+        logs = output("docker", "logs", container)
+        if any(json.loads(line).get("event") == "vendor_accepted_before_ack" for line in logs.splitlines()):
+            output("docker", "kill", "--signal=KILL", container)
+            return
+        time.sleep(0.25)
+    raise RuntimeError("Timed out waiting for the committed vendor acceptance")
+
+
 def run(directory):
     candidate = output("git", "rev-parse", "HEAD")
     prefix = "procuredesk-rollback-" + uuid.uuid4().hex
@@ -79,6 +92,7 @@ def run(directory):
         new = create(*network, images[1], "candidate")
         old = create(*network, images[0], "previous")
         output("docker", "start", new)
+        kill_after_acceptance(new)
         if output("docker", "wait", new) != "137":
             raise RuntimeError("Candidate missed the SIGKILL boundary: " + output("docker", "logs", new))
         start = time.monotonic_ns()

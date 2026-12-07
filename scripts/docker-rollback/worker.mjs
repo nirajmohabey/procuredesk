@@ -34,7 +34,9 @@ async function candidate() {
   assert.equal(await query('SELECT status FROM outbox WHERE scope=? AND id=?', jobId).first('status'), 'leased');
   log({ event: 'vendor_accepted_before_ack', orderId, jobId, reservedCents: await query(
     "SELECT reserved_cents FROM budgets WHERE scope=? AND id='eng'").first('reserved_cents') });
-  process.kill(process.pid, 'SIGKILL');
+  // Remain at the committed failpoint until the runner kills the container from the host.
+  await sleep(90000);
+  throw new Error('Candidate timed out waiting for the external container kill');
 }
 
 async function previous() {
