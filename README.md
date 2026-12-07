@@ -17,6 +17,8 @@ docker compose down --volumes
 
 Alternatively, install the Node dependencies and PostgreSQL 17 client tools, set `RECOVERY_ADMIN_URL` to the **postgres** maintenance database of a local test instance with permission to create databases, and run `node scripts/recovery-drill.mjs`. The drill creates and removes two uniquely named databases. Its JSON output includes the measured restore time and the checked ledger balances. The local queue transport passes the relay’s SQS message directly to the consumer. The hosted purchasing app continues to run on Vercel and Neon.
 
+To test a **worker rollback**, use a full Git clone with Docker and Python 3. Run `python3 scripts/docker-rollback/run.py --output rollback-evidence.json`. The script builds images from the current checkout’s commit and the previous release commit, stops the candidate after supplier acceptance and starts the previous worker on the same database. Its JSON records both local Docker image IDs, the synthetic purchase order, the worker logs and the time until reconciliation.
+
 Opening the demo creates a private workspace with sample data and four fictional roles. You can switch roles to see both sides of an approval. A signed, HttpOnly cookie gives that browser access for 30 days. Clearing the cookie or using another browser starts a separate workspace.
 
 ## Run locally
@@ -87,7 +89,7 @@ The retained `npm test` SQLite suite supplies compatibility evidence. The separa
 
 This is a portfolio sandbox with persistent records and a simulated supplier. No real purchase, payment, supplier message, or automatic fulfillment occurs. Both sides of the durable simulator use the application database. Dispatch is operator-triggered, not an autonomous worker daemon.
 
-The hosted sandbox supports one item per request, USD, seeded November 2026 monthly budgets and whole-order receipts. The recovery report measures one small local PostgreSQL fixture. Production database recovery times and availability commitments remain unmeasured.
+The hosted sandbox supports one item per request, USD, seeded November 2026 monthly budgets and whole-order receipts. Refunds, approved-order cancellation, tax calculation, multi-stage approvals, attachments, real company membership provisioning, and external supplier integration are outside this release. The recovery report measures one small local PostgreSQL fixture. Production database recovery times, availability, throughput and compliance remain unverified.
 
 ## Source map
 

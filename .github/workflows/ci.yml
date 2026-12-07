@@ -63,4 +63,17 @@ jobs:
       - run: terraform init -backend=false -input=false -lockfile=readonly
       - run: terraform validate
       - run: terraform test
+  worker-rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/docker-rollback/run.py --output rollback-evidence.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-rollback-evidence
+          path: rollback-evidence.json
+          if-no-files-found: error
 
