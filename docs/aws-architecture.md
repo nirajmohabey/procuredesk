@@ -1,6 +1,6 @@
 # ProcureDesk on AWS
 
-**Proposed deployment.** The [Terraform configuration](../infra/aws/) models the purchasing app's dispatch infrastructure. The public app runs on Vercel with PostgreSQL. The release checks use real local PostgreSQL, the packaged Lambda handlers and a mocked Terraform provider. Running the checks requires no AWS credentials, card or trial.
+**Proposed deployment.** The [Terraform configuration](../infra/aws/) models the purchasing app's dispatch infrastructure. The public app runs on Vercel with PostgreSQL. The release checks exercise the relay and consumer logic against local PostgreSQL, build the Lambda ZIP and test the infrastructure with a mocked Terraform provider. Running the checks requires no AWS credentials, card or trial.
 
 ```mermaid
 flowchart LR
@@ -31,6 +31,19 @@ The proposed application and two Lambda functions share access to a private Mult
 The publisher role can send messages to the dispatch queue. The consumer role can receive and delete messages and read that queue's attributes. Each function can read its own login from Secrets Manager and write its own logs. Lambda requires broad EC2 interface permissions to attach to a VPC. A source-function condition explicitly denies those operations to application code. The application uses verified TLS with the RDS CA certificates supplied by Lambda. [Lambda VPC permissions](https://docs.aws.amazon.com/lambda/latest/dg/configuration-vpc.html) · [Lambda and RDS certificates](https://docs.aws.amazon.com/lambda/latest/dg/services-rds.html)
 
 CloudWatch sends alarms to an operator-supplied SNS topic when the relay fails, the oldest queued job exceeds five minutes for two consecutive periods, or the dead-letter queue has a visible message. Inspect the scoped outbox status, attempts, lease and simulated vendor record before redriving. A job that exhausted its database attempt limit requires ProcureDesk's explicit requeue operation. RDS keeps seven days of automated backups and requires a final snapshot on retirement. The executable recovery drill uses a PostgreSQL dump and a new local database.
+
+## Restore an interrupted purchase
+
+Restore the backup into an isolated database with the relay and consumer paused. Reconcile the purchase, reservation, supplier acceptance and outbox status at the checkpoint. If the original queue is unavailable, rearm its outstanding notifications in the restored database. Bind `$1` to the verified workspace scope and review the returned job IDs.
+
+```sql
+UPDATE outbox
+SET queue_published_at = NULL, queue_generation = queue_generation + 1
+WHERE scope = $1 AND status IN ('pending', 'leased') AND queue_published_at IS NOT NULL
+RETURNING id;
+```
+
+Point the relay and consumer at the restored database and its isolated queue. Resume the relay to regenerate notifications from the committed rows. The consumer can reclaim an interrupted job when its original lease expires. Reconcile the final receipt, purchase order and budget against the checkpoint. The Docker drill performs this procedure with a fresh queue notification and verifies that replaying the signed receipt leaves one settled purchase.
 
 ## Run the configuration checks
 

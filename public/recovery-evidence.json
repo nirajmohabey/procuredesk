@@ -1,5 +1,5 @@
 {
-  "checkedAt": "2026-12-07T17:51:13.629Z",
+  "checkedAt": "2026-12-07T17:53:38.299Z",
   "postgresVersion": "17.12",
   "fixture": {
     "competingRequests": 2,
@@ -19,7 +19,8 @@
   },
   "restore": {
     "verified": true,
-    "milliseconds": 723,
+    "milliseconds": 416,
+    "regeneratedNotifications": 1,
     "matchesSourceAfterReplay": true
   },
   "settlement": {

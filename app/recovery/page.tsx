@@ -21,7 +21,7 @@ export default function RecoveryReport() {
     <header>
       <p className={styles.kicker}>Purchase recovery drill</p>
       <h1>One purchase after a worker interruption</h1>
-      <p>Two buyers requested {usd(checkpoint.reserved_cents)} each from a {usd(checkpoint.limit_cents)} budget.
+      <p>Two purchase requests competed for funds. Each requested {usd(checkpoint.reserved_cents)} from a {usd(checkpoint.limit_cents)} budget.
         The dispatch worker stopped after the simulated supplier accepted the winning order.
         This recorded run follows that order through a database restore and a duplicate receipt.</p>
       <Link className={styles.action} href="/?view=lab">Run the live purchasing checks <span aria-hidden="true">→</span></Link>
@@ -39,7 +39,7 @@ export default function RecoveryReport() {
         <li><strong>Competing approvals.</strong> {fixture.approved} of {fixture.competingRequests} requests reserved funds. The other exceeded the available budget.</li>
         <li><strong>Interrupted dispatch.</strong> The supplier recorded the order. The worker left its queue entry open before acknowledging delivery.</li>
         <li><strong>Database restore.</strong> A PostgreSQL backup taken at that boundary was restored into a second, empty database. Creating it, restoring the fixture and checking its ledger took {restore.milliseconds} ms in this run.</li>
-        <li><strong>Duplicate delivery.</strong> After the worker lease expired, both databases processed the retried dispatch and two identical signed receipts. Each finished with {settlement.receipts} receipt and {usd(settlement.spent_cents)} spent.</li>
+        <li><strong>Duplicate delivery.</strong> The restored database regenerated the dispatch message from its own queue. After the worker lease expired, both databases processed the retried dispatch and two identical signed receipts. Each finished with {settlement.receipts} receipt and {usd(settlement.spent_cents)} spent.</li>
       </ol>
       <p className={styles.note}>This is a synthetic fixture with a simulated worker interruption. The restore time describes this small database on the test machine.</p>
     </section>

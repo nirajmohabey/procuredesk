@@ -58,6 +58,16 @@ async function ledger(db, scope) {
   return { ...budget, ...counts, dispatch: job.status, attempts: job.attempts };
 }
 
+async function publishOne(db) {
+  const Records = [];
+  const result = await publishDispatchBatch(db, async entries => {
+    for (const entry of entries) Records.push({ messageId: randomUUID(), body: entry.MessageBody });
+    return entries.map(entry => entry.Id);
+  });
+  assert.deepEqual(result, { candidates: 1, published: 1, failed: 0 });
+  return { Records };
+}
+
 async function drill() {
   const source = await createDatabase('source');
   run(process.execPath, ['scripts/migrate-postgres.mjs'], { DATABASE_URL_UNPOOLED: source.url.href });
@@ -82,18 +92,13 @@ async function drill() {
   assert.equal(losers.length, 1);
   assert.equal(losers[0].reason.code, 'BUDGET_EXCEEDED');
   const { orderId } = winners[0].value;
-  const messages = [];
-  const publication = await publishDispatchBatch(source.db, async entries => {
-    messages.push(...entries);
-    return entries.map(entry => entry.Id);
-  });
-  assert.deepEqual(publication, { candidates: 1, published: 1, failed: 0 });
-  const event = { Records: messages.map(entry => ({ messageId: entry.Id, body: entry.MessageBody })) };
+  const event = await publishOne(source.db);
+  const notification = JSON.parse(event.Records[0].body);
   const interruptedAt = Date.now();
-  const interrupted = await processDispatch(source.db, scope, { nowMs: interruptedAt, crashAfterAccept: true });
+  const interrupted = await processDispatch(source.db, scope, { jobId: notification.jobId, nowMs: interruptedAt, crashAfterAccept: true });
   assert.equal(interrupted.crashed, true);
   assert.equal(interrupted.orderId, orderId);
-  assert.deepEqual(JSON.parse(event.Records[0].body), { scope, jobId: interrupted.jobId });
+  assert.deepEqual(notification, { scope, jobId: interrupted.jobId });
   const checkpoint = await ledger(source.db, scope);
   assert.deepEqual(checkpoint, { limit_cents: 10000, reserved_cents: 7000, spent_cents: 0,
     purchase_orders: 1, vendor_orders: 1, receipts: 0, dispatch: 'leased', attempts: 1 });
@@ -105,15 +110,24 @@ async function drill() {
   assert.deepEqual(await ledger(restored.db, scope), checkpoint);
   const restoreMs = Math.round(performance.now() - restoreStart);
 
+  // The old queue is unavailable on the isolated target. Reconstruct its notification from the backup.
+  const rearmed = await restored.db.prepare(
+    "UPDATE outbox SET queue_published_at=NULL,queue_generation=queue_generation+1 WHERE scope=? AND status IN ('pending','leased') AND queue_published_at IS NOT NULL RETURNING id"
+  ).bind(scope).all();
+  assert.deepEqual(rearmed.results, [{ id: interrupted.jobId }]);
+  const restoredEvent = await publishOne(restored.db);
+  assert.deepEqual(JSON.parse(restoredEvent.Records[0].body), notification);
+  assert.notEqual(restoredEvent.Records[0].messageId, event.Records[0].messageId);
+
   const replayAt = interrupted.leaseUntil + 1;
   const raw = JSON.stringify({ eventId: 'receipt-demo', orderId, amountCents: 7000, currency: 'USD' });
   const timestamp = String(Math.floor(replayAt / 1000));
   const workspace = await source.db.prepare('SELECT secret FROM workspaces WHERE scope=?').bind(scope).first();
   const signature = await signReceipt(workspace.secret, raw, timestamp);
   let settlement;
-  for (const target of [source, restored]) {
+  for (const [target, replayEvent] of [[source, event], [restored, restoredEvent]]) {
     for (let delivery = 0; delivery < 2; delivery++) {
-      assert.deepEqual(await consumeDispatchBatch(target.db, event, replayAt), { batchItemFailures: [] });
+      assert.deepEqual(await consumeDispatchBatch(target.db, replayEvent, replayAt), { batchItemFailures: [] });
     }
     const receive = () => handleReceipt(target.db, scope, raw, timestamp, signature, replayAt);
     assert.equal((await receive()).duplicate, false);
@@ -124,7 +138,7 @@ async function drill() {
   }
   return { checkedAt: new Date().toISOString(), postgresVersion: (await adminDb.query('SHOW server_version')).rows[0].server_version,
     fixture: { competingRequests: 2, approved: winners.length, declined: losers.length, declineReason: losers[0].reason.code },
-    checkpoint, restore: { verified: true, milliseconds: restoreMs, matchesSourceAfterReplay: true }, settlement };
+    checkpoint, restore: { verified: true, milliseconds: restoreMs, regeneratedNotifications: restoredEvent.Records.length, matchesSourceAfterReplay: true }, settlement };
 }
 
 try {
