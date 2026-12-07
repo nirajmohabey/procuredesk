@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { SQLiteD1 } from './d1-adapter.mjs';
 import { runRace } from './helpers.mjs';
 import * as service from '../work/test-build/service.mjs';
+import { consumeDispatchBatch } from '../work/test-build/queue-dispatch.mjs';
 
 const root = resolve('.');
 const servicePath = join(root, 'work', 'test-build', 'service.mjs');
@@ -74,6 +75,33 @@ async function receipt(f, orderId, overrides = {}, options = {}) {
   const signature = options.signature ?? await service.signReceipt(secret, raw, timestamp);
   return { raw, timestamp, signature, args: [f.scope, raw, timestamp, signature] };
 }
+
+test('queue batches target one workspace and job and retry only unfinished records', async () => {
+  const f = await fixture();
+  const first = await approved(f, { amountCents: 2000 });
+  const second = await approved(f, { amountCents: 2000 });
+  const findJob = orderId => f.db.prepare('SELECT * FROM outbox WHERE scope=? AND order_id=?').bind(f.scope, orderId).first();
+  const firstJob = await findJob(first.orderId);
+  const secondJob = await findJob(second.orderId);
+  const record = (messageId, scope, jobId) => ({ messageId, body: JSON.stringify({ scope, jobId }) });
+  const now = Date.now();
+  const crash = await service.processDispatch(f.db, f.scope, { jobId: secondJob.id, crashAfterAccept: true, nowMs: now });
+  assert.equal(crash.orderId, second.orderId);
+  assert.equal((await findJob(first.orderId)).attempts, 0);
+  const secondMessage = record('second', f.scope, secondJob.id);
+  const batch = await consumeDispatchBatch(f.db, { Records: [
+    secondMessage, record('first', f.scope, firstJob.id),
+    record('unknown-scope', 'different-workspace', firstJob.id), { messageId: 'invalid', body: '{' },
+  ] }, now);
+  assert.deepEqual(batch.batchItemFailures, ['second', 'unknown-scope', 'invalid'].map(itemIdentifier => ({ itemIdentifier })));
+  assert.equal((await findJob(second.orderId)).status, 'leased');
+  const replay = await consumeDispatchBatch(f.db, { Records: [secondMessage, secondMessage] }, now + 31000);
+  assert.deepEqual(replay.batchItemFailures, []);
+  assert.equal((await findJob(second.orderId)).attempts, 2);
+  assert.equal(await count(f, 'vendor_orders'), 2);
+  assert.equal((await budget(f)).reserved_cents, 4000);
+  assert.equal((await budget(f)).spent_cents, 0);
+});
 
 test('T01: 25 independent-connection races preserve the $100 budget', async () => {
   for (let repetition = 0; repetition < 25; repetition++) {

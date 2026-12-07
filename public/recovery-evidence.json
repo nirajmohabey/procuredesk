@@ -1,0 +1,36 @@
+{
+  "checkedAt": "2026-12-07T17:53:38.299Z",
+  "postgresVersion": "17.12",
+  "fixture": {
+    "competingRequests": 2,
+    "approved": 1,
+    "declined": 1,
+    "declineReason": "BUDGET_EXCEEDED"
+  },
+  "checkpoint": {
+    "limit_cents": 10000,
+    "reserved_cents": 7000,
+    "spent_cents": 0,
+    "purchase_orders": 1,
+    "vendor_orders": 1,
+    "receipts": 0,
+    "dispatch": "leased",
+    "attempts": 1
+  },
+  "restore": {
+    "verified": true,
+    "milliseconds": 416,
+    "regeneratedNotifications": 1,
+    "matchesSourceAfterReplay": true
+  },
+  "settlement": {
+    "limit_cents": 10000,
+    "reserved_cents": 0,
+    "spent_cents": 7000,
+    "purchase_orders": 1,
+    "vendor_orders": 1,
+    "receipts": 1,
+    "dispatch": "delivered",
+    "attempts": 2
+  }
+}

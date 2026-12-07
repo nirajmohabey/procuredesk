@@ -1,0 +1,11 @@
+.git
+.next
+.vercel
+.env*
+node_modules
+**/node_modules
+dist
+work
+outputs
+infra/aws/.terraform
+*.tsbuildinfo

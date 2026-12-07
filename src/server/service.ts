@@ -200,9 +200,11 @@ export async function executeAction(db:Database,owner:string,body:Row,key:string
   if(action==="reset") {if(actor.role!=="administrator")throw new DomainError("FORBIDDEN","Only the workspace administrator can reset sample data.",403);await prep(db,"DELETE FROM workspaces WHERE scope=? AND owner=?",scope,owner).run();await ensureWorkspace(db,owner,org);return {ok:true};}
   throw new DomainError("VALIDATION_ERROR","Unknown action.",422);
 }
-export async function claimDispatch(db:Database,scope:string,nowMs=Date.now()):Promise<(Row & {leaseToken:string;leaseUntil:number;attempts:number})|null> {
-  await prep(db,"UPDATE outbox SET status='failed',lease_token=NULL,lease_until=NULL,last_error='Dispatch retry limit reached after lease expiry' WHERE scope=? AND attempts>=5 AND status='leased' AND lease_until<=?",scope,nowMs).run();
-  const job=await one(db,"SELECT * FROM outbox WHERE scope=? AND attempts<5 AND (status='pending' OR (status='leased' AND lease_until<=?)) ORDER BY created_at,id LIMIT 1",scope,nowMs);
+export async function claimDispatch(db:Database,scope:string,nowMs=Date.now(),jobId?:string):Promise<(Row & {leaseToken:string;leaseUntil:number;attempts:number})|null> {
+  const target = jobId === undefined ? "" : " AND id=?";
+  const args = jobId === undefined ? [scope, nowMs] : [scope, nowMs, jobId];
+  await prep(db,`UPDATE outbox SET status='failed',lease_token=NULL,lease_until=NULL,last_error='Dispatch retry limit reached after lease expiry' WHERE scope=? AND attempts>=5 AND status='leased' AND lease_until<=?${target}`,...args).run();
+  const job=await one(db,`SELECT * FROM outbox WHERE scope=? AND attempts<5 AND (status='pending' OR (status='leased' AND lease_until<=?))${target} ORDER BY created_at,id LIMIT 1`,...args);
   if(!job)return null;const leaseToken=token();
   const result=await prep(db,"UPDATE outbox SET status='leased',lease_token=?,lease_until=?,attempts=attempts+1,last_error=NULL WHERE scope=? AND id=? AND attempts<5 AND (status='pending' OR (status='leased' AND lease_until<=?))",leaseToken,nowMs+30000,scope,job.id,nowMs).run();
   if(!result.meta?.changes)return null;
@@ -224,13 +226,14 @@ export async function acknowledgeDispatch(db:Database,scope:string,jobId:string,
   const result=await db.batch(statements) as {meta?:{changes?:number}}[];
   return {acknowledged:result[result.length-1]?.meta?.changes===1};
 }
-export async function processDispatch(db:Database,scope:string,options:{crashAfterAccept?:boolean;nowMs?:number}={}) {
-  const nowMs=options.nowMs??Date.now(),job=await claimDispatch(db,scope,nowMs);if(!job)return {processed:0,message:"No dispatch is ready."};
+export async function processDispatch(db:Database,scope:string,options:{jobId?:string;crashAfterAccept?:boolean;nowMs?:number}={}) {
+  const nowMs=options.nowMs??Date.now(),job=await claimDispatch(db,scope,nowMs,options.jobId);if(!job)return {processed:0,message:"No dispatch is ready."};
   try {
     const order=await one(db,"SELECT * FROM purchase_orders WHERE scope=? AND id=?",scope,job.order_id);if(!order)throw new Error("ORDER_NOT_FOUND");
     await prep(db,"INSERT OR IGNORE INTO vendor_orders(scope,order_id,amount_cents,accepted_at) VALUES(?,?,?,?)",scope,job.order_id,order.amount_cents,new Date(nowMs).toISOString()).run();
     if(options.crashAfterAccept){await prep(db,"UPDATE outbox SET last_error='Simulated crash after vendor acceptance; acknowledgement not written' WHERE scope=? AND id=? AND lease_token=?",scope,job.id,job.leaseToken).run();return {processed:1,crashed:true,orderId:job.order_id,jobId:job.id,leaseUntil:job.leaseUntil,message:"Vendor accepted. Worker stopped before acknowledgement. Replay with a fresh lease is safe."};}
-    await acknowledgeDispatch(db,scope,job.id,job.leaseToken,nowMs);return {processed:1,orderId:job.order_id,jobId:job.id,crashed:false};
+    const {acknowledged}=await acknowledgeDispatch(db,scope,job.id,job.leaseToken,nowMs);
+    return {processed:1,orderId:job.order_id,jobId:job.id,crashed:false,acknowledged};
   }catch(error){await prep(db,"UPDATE outbox SET status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,last_error=?,lease_token=NULL,lease_until=NULL WHERE scope=? AND id=? AND status='leased' AND lease_token=?",String(error).slice(0,200),scope,job.id,job.leaseToken).run();throw dbError(error);}
 }
 export async function signReceipt(secret:string,raw:string,timestamp:string) {

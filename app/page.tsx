@@ -150,6 +150,9 @@ export default function Home() {
     finally { if (current()) setLoading(false); }
   }, [actorId, org]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "lab") setView("lab");
+  }, []);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 6500); return () => clearTimeout(timer); }, [toast]);
   useEffect(() => { setModal(null); setFormError(""); setSearch(""); setFilter("all"); setLab(null); }, [org, actorId]);
   useEffect(() => { const interval = setInterval(() => setClock(Date.now()), 1000); return () => clearInterval(interval); }, []);
@@ -302,6 +305,7 @@ export default function Home() {
             <div className="lab-results-header"><div><h2>Reliability checks</h2><p>{lab ? "Results from the most recent run in this session." : "These checks run on demand. No results are assumed."}</p></div>{lab?.checks && <span className={`lab-result-summary ${lab.checks.every((c) => c.passed) ? "passed" : "failed"}`}>{lab.checks.filter((c) => c.passed).length} / {lab.checks.length} passed</span>}</div>
             <section className="panel lab-checks">{(lab?.checks || [{ name: "Concurrent approval", passed: false, detail: "Only one $70 request can reserve funds from a $100 budget." }, { name: "Crash after vendor acceptance", passed: false, detail: "A retry must preserve one vendor order after an interrupted dispatch." }, { name: "Duplicate receipt", passed: false, detail: "Replayed fulfillment moves reserved funds to spent only once." }, { name: "Organization isolation", passed: false, detail: "A request from another organization must remain inaccessible." }]).map((check, i) => <div className="lab-check" key={`${check.name}-${i}`}><span className={`lab-check-icon ${lab ? check.passed ? "passed" : "failed" : ""}`}>{busy === "lab" ? <Loader2 className="spin" size={20} /> : lab ? check.passed ? <CheckCircle2 size={22} /> : <AlertCircle size={22} /> : <ShieldCheck size={21} />}</span><div><h3>{check.name}</h3><p>{check.detail}</p></div><span className={`check-state ${lab ? check.passed ? "passed" : "failed" : ""}`}>{busy === "lab" ? "Running" : lab ? check.passed ? "Passed" : "Failed" : "Not run"}</span></div>)}</section>
             {lab && <details className="lab-evidence"><summary>Inspect recorded run evidence</summary><pre>{JSON.stringify(lab, null, 2)}</pre></details>}
+            <p className="lab-evidence"><a href="/recovery">View the PostgreSQL recovery drill and proposed AWS architecture →</a></p>
             <div className="lab-note"><AlertCircle size={17} /><p>These bounded checks demonstrate specific invariants. They do not establish a production SLA or a throughput benchmark. The hosted database is PostgreSQL; vendor delivery is simulated.</p></div>
           </>}
           <footer className="workspace-footer"><span>Thoughtful purchases. Confident decisions.</span><span><ShieldCheck size={13} />Isolated demo · USD · {data.workspace.timezone || "America/New_York"}</span></footer>
