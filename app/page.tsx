@@ -55,59 +55,7 @@ function BudgetBar({ budget, compact = false }: { budget: Budget; compact?: bool
   return <div className={`budget-row ${compact ? "compact" : ""}`}><div className="budget-row-top"><span><span className={`department-icon department-${budget.department.toLowerCase()}`}>{budget.department.slice(0, 1)}</span><strong>{budget.department}</strong></span><span><b>{money(budget.spentCents + budget.reservedCents, false)}</b><span className="muted"> / {money(budget.limitCents, false)}</span></span></div><div className="budget-bar" role="img" aria-label={`${budget.department}: ${money(budget.spentCents)} spent, ${money(budget.reservedCents)} reserved, ${money(budget.limitCents - budget.spentCents - budget.reservedCents)} available`}><span className="bar-spent" style={{ width: `${spent}%` }} /><span className="bar-reserved" style={{ width: `${reserved}%` }} /></div><div className="budget-row-bottom"><span>{money(budget.limitCents - budget.spentCents - budget.reservedCents, false)} available</span><span>{Math.round(spent + reserved)}% allocated</span></div></div>;
 }
 
-function startPortfolioDemoMetrics() {
-  const receiver = "https://portfolio-niraj-mohabeys-projects.vercel.app";
-  if (location.origin !== "https://procuredesk-xi.vercel.app" || navigator.doNotTrack === "1" ||
-      ("globalPrivacyControl" in navigator && navigator.globalPrivacyControl === true)) return;
-  let clientId: string | null;
-  try {
-    if (localStorage.getItem("portfolio.analytics.excluded") === "1") return;
-    clientId = localStorage.getItem("portfolio.demo.client");
-    if (!clientId || !/^[a-f0-9-]{36}$/.test(clientId)) {
-      clientId = crypto.randomUUID();
-      localStorage.setItem("portfolio.demo.client", clientId);
-    }
-  } catch { return; }
-
-  const frame = document.createElement("iframe");
-  frame.hidden = true;
-  frame.title = "Anonymous demo statistics";
-  frame.referrerPolicy = "no-referrer";
-  frame.src = receiver + "/demo-metrics.html";
-  const pending: string[] = [];
-  let ready = false;
-  function sendAction(action: string) {
-    frame.contentWindow?.postMessage({ channel: "portfolio-demo-v1", type: "action", action }, receiver);
-  }
-  frame.addEventListener("load", () => {
-    frame.contentWindow?.postMessage({
-      channel: "portfolio-demo-v1", type: "open", clientId,
-      fromPortfolio: document.referrer.startsWith(receiver + "/")
-    }, receiver);
-    ready = true;
-    pending.splice(0).forEach(sendAction);
-  }, { once: true });
-  function record(event: MouseEvent) {
-    if (!(event.target instanceof Element)) return;
-    const control = event.target.closest("button, a");
-    if (!(control instanceof HTMLElement)) return;
-    const targets: Record<string, string> = { "Overview": "overview", "Requests": "requests", "Approvals": "approvals", "Budgets": "budgets", "Purchase orders": "orders", "Activity": "activity", "Reliability lab": "lab", "Help & product guide": "open_guide", "How it works": "open_guide", "New request": "new_request" };
-    const label = (control.matches(".nav-item") ? control.querySelector("span")?.textContent : control.textContent)?.trim() || "";
-    if (!Object.prototype.hasOwnProperty.call(targets, label)) return;
-    const action = targets[label];
-    if (ready) sendAction(action);
-    else if (pending.length < 20) pending.push(action);
-  }
-  document.addEventListener("click", record, true);
-  document.body.appendChild(frame);
-  return () => {
-    document.removeEventListener("click", record, true);
-    frame.remove();
-  };
-}
-
 export default function Home() {
-  useEffect(startPortfolioDemoMetrics, []);
   const [view, setView] = useState<View>("overview");
   const [org, setOrg] = useState("atlas");
   const [actorId, setActorId] = useState("alex");
@@ -247,7 +195,7 @@ export default function Home() {
     return <div className="table-scroll"><table className="request-table"><thead><tr><th>Request</th>{showRequester && <th>Requested by</th>}<th>Amount</th><th>Status</th><th>Needed by</th><th><span className="sr-only">Open request</span></th></tr></thead><tbody>{items.map((r) => <tr key={r.id}><td><button className="request-title" onClick={() => { setFormError(""); setModal({ type: "detail", requestId: r.id }); }}><span className={`vendor-mark vendor-${r.category?.toLowerCase() || "equipment"}`}>{initials(r.vendor).slice(0, 2)}</span><span><strong>{r.title}</strong><small>{number(r)}<span>·</span>{r.vendor}</small></span></button></td>{showRequester && <td><div className="person-cell"><Avatar name={r.requesterName} small /><span>{r.requesterName}</span></div></td>}<td className="amount-cell">{money(r.amountCents)}</td><td><Status value={r.status} /></td><td className="date-cell">{date(r.neededBy)}</td><td><button className="table-open" aria-label={`View ${number(r)}`} onClick={() => { setFormError(""); setModal({ type: "detail", requestId: r.id }); }}><FileText size={17} /></button></td></tr>)}</tbody></table></div>;
   }
   const pageHead = (eyebrow: string, title: string, subtitle: string, action?: ReactNode) => <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{subtitle}</p></div><div className="heading-actions">{action}</div></div>;
-  const newButton = canCreate ? <button className="button button-primary" onClick={openCreate}><Plus size={18} />New request</button> : undefined;
+  const newButton = canCreate ? <button data-demo-action="new_request" className="button button-primary" onClick={openCreate}><Plus size={18} />New request</button> : undefined;
   const renderActivity = (items: Audit[], detailed = false) => items.length ? <div className={`activity-list ${detailed ? "activity-detailed" : ""}`}>{items.map((a) => <div className="activity-item" key={a.id}><span className={`activity-glyph ${a.action.includes("reject") ? "glyph-amber" : ""}`}>{a.action.includes("approv") || a.action.includes("receiv") ? <Check size={15} /> : a.action.includes("dispatch") || a.action.includes("order") ? <Package size={15} /> : <FileText size={15} />}</span><div><div className="activity-text"><strong>{a.actorName || "System"}</strong> {a.detail || cleanAction(a.action)}</div><div className="activity-meta">{a.requestId && <button onClick={() => setModal({ type: "detail", requestId: a.requestId })}>{requests.find((r) => r.id === a.requestId) ? number(requests.find((r) => r.id === a.requestId)!) : a.requestId}</button>}<time dateTime={a.createdAt}>{timestamp(a.createdAt)}</time></div></div></div>)}</div> : <p className="quiet-empty">No activity to show yet.</p>;
 
   return <div className="app-shell">
@@ -256,13 +204,13 @@ export default function Home() {
     <aside ref={navigationPanel} id="workspace-navigation" className={`sidebar ${mobileNav ? "sidebar-open" : ""}`} inert={mobileViewport && !mobileNav} aria-hidden={mobileViewport && !mobileNav ? true : undefined}>
       <a className="brand" href="#" onClick={(e) => { e.preventDefault(); navigate("overview"); }}><span className="brand-symbol"><span /><span /></span><span>ProcureDesk<span className="brand-period">.</span></span></a>
       <div className="sidebar-caption">WORKSPACE</div>
-      <nav aria-label="Main navigation">{navigation.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-item ${view === id ? "active" : ""} ${id === "lab" ? "nav-lab" : ""}`} onClick={() => navigate(id)} aria-current={view === id ? "page" : undefined}><Icon size={19} strokeWidth={1.7} /><span>{label}</span>{id === "approvals" && pending.length > 0 && <span className="nav-count">{pending.length}</span>}{id === "lab" && <span className="nav-new">LAB</span>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="workspace-health"><span className="health-icon"><ShieldCheck size={19} /></span><div><strong>Every dollar accounted for</strong><p>Budgets protected. Decisions traced.</p></div></div><button className="nav-item" onClick={() => setModal({ type: "help" })}><CircleHelp size={19} strokeWidth={1.7} /><span>Help & product guide</span></button><div className="sidebar-workspace"><span className="company-logo">{org === "atlas" ? "A" : "N"}</span><div><strong>{data?.workspace.name || (org === "atlas" ? "Atlas Studio" : "Nova Labs")}</strong><span>Demo workspace</span></div><span className="demo-pill">DEMO</span></div></div>
+      <nav aria-label="Main navigation">{navigation.map(({ id, label, icon: Icon }) => <button key={id} data-demo-action={id} className={`nav-item ${view === id ? "active" : ""} ${id === "lab" ? "nav-lab" : ""}`} onClick={() => navigate(id)} aria-current={view === id ? "page" : undefined}><Icon size={19} strokeWidth={1.7} /><span>{label}</span>{id === "approvals" && pending.length > 0 && <span className="nav-count">{pending.length}</span>}{id === "lab" && <span className="nav-new">LAB</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="workspace-health"><span className="health-icon"><ShieldCheck size={19} /></span><div><strong>Every dollar accounted for</strong><p>Budgets protected. Decisions traced.</p></div></div><button data-demo-action="open_guide" className="nav-item" onClick={() => setModal({ type: "help" })}><CircleHelp size={19} strokeWidth={1.7} /><span>Help & product guide</span></button><div className="sidebar-workspace"><span className="company-logo">{org === "atlas" ? "A" : "N"}</span><div><strong>{data?.workspace.name || (org === "atlas" ? "Atlas Studio" : "Nova Labs")}</strong><span>Demo workspace</span></div><span className="demo-pill">DEMO</span></div></div>
     </aside>
     <div className="workspace-shell">
       <header className="topbar"><div className="topbar-left"><button ref={menuToggle} className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNav}><Menu size={22} /></button><div className="workspace-select"><Building2 size={18} /><select aria-label="Select organization" disabled={!!busy} value={org} onChange={(e) => { setData(null); setOrg(e.target.value); }}><option value="atlas">Atlas Studio</option><option value="nova">Nova Labs</option></select><ChevronDown size={14} aria-hidden="true" /></div><span className="topbar-divider" /><span className="topbar-page">{navigation.find((n) => n.id === view)?.label}</span></div><div className="topbar-right"><label className="search-box"><Search size={17} /><input ref={searchInput} aria-label="Search requests" placeholder="Search requests…" value={search} onChange={(e) => { setSearch(e.target.value); setFilter("all"); if (e.target.value) setView("requests"); }} /><kbd>/</kbd></label><button className={`icon-button notification-button ${notifications ? "selected" : ""}`} aria-label="Show recent activity" aria-expanded={notifications} onClick={() => setNotifications(!notifications)}><Bell size={19} />{activity.length > 0 && <span />}</button><div className="persona-select"><Avatar name={actor?.name || "Alex Morgan"} /><select aria-label="Act as demo persona" disabled={!!busy} value={actorId} onChange={(e) => { setData(null); setActorId(e.target.value); }}><option value="alex">Alex · Approver</option><option value="maya">Maya · Employee</option><option value="jordan">Jordan · Finance</option><option value="admin">Niraj · Admin</option></select><ChevronDown size={13} aria-hidden="true" /></div></div>{notifications && <div className="notification-panel"><div className="section-heading"><h3>Recent activity</h3><button className="icon-button" aria-label="Close activity panel" onClick={() => setNotifications(false)}><X size={17} /></button></div>{renderActivity(activity.slice(0, 4))}<button className="text-button" onClick={() => { navigate("activity"); setNotifications(false); }}>View all activity</button></div>}</header>
       <main id="main-content" className="main-content">
-        <div className="demo-notice"><span className="notice-icon"><FlaskConical size={15} /></span><span><strong>This browser has its own private demo workspace.</strong> Explore the purchasing workflow. No real purchases are made.</span><button onClick={() => setModal({ type: "help" })}>How it works</button></div>
+        <div className="demo-notice"><span className="notice-icon"><FlaskConical size={15} /></span><span><strong>This browser has its own private demo workspace.</strong> Explore the purchasing workflow. No real purchases are made.</span><button data-demo-action="open_guide" onClick={() => setModal({ type: "help" })}>How it works</button></div>
         {loading && <div className="loading-state" role="status"><Loader2 className="spin" size={25} /><h2>Opening your workspace</h2><p>Getting your requests and budgets ready.</p></div>}
         {!loading && error && <div className="load-error" role="alert"><AlertCircle size={30} /><h2>We couldn’t open this workspace</h2><p>{error}</p><div><button className="button button-primary" onClick={() => void load()}><RefreshCw size={16} />Try again</button></div></div>}
         {!loading && !error && data && <>

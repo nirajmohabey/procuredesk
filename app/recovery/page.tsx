@@ -6,6 +6,12 @@ import styles from "./recovery.module.css";
 export const metadata: Metadata = { title: "Purchase recovery drill | ProcureDesk" };
 const usd = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 const repo = "https://github.com/nirajmohabey/procuredesk";
+const evidenceLinks = [
+  ["architecture", repo + "/blob/main/docs/aws-architecture.md", "Architecture and diagram"],
+  ["ci_results", repo + "/actions/workflows/ci.yml", "CI results"],
+  ["recorded_run", "/recovery-evidence.json", "Recorded run (JSON)"],
+  ["release", repo + "/releases/tag/aws-recovery-v1", "Release and worker rollback evidence"],
+];
 
 export default function RecoveryReport() {
   const { checkpoint, settlement, fixture, restore } = evidence;
@@ -46,7 +52,13 @@ export default function RecoveryReport() {
     <section aria-labelledby="design-heading">
       <h2 id="design-heading">Proposed AWS deployment</h2>
       <p>The Terraform design maps the purchasing database to private Amazon RDS for PostgreSQL and delivery to SQS and Lambda. CloudWatch monitors the worker and dead-letter queue. The drill runs locally with PostgreSQL and the same dispatch code. Terraform checks use a mocked AWS provider.</p>
-      <div className={styles.links}><a href={repo + "/blob/main/docs/aws-architecture.md"}>Architecture and diagram</a><a href={repo + "/actions/workflows/ci.yml"}>CI results</a><a href="/recovery-evidence.json">Recorded run (JSON)</a><a href={repo + "/releases/tag/aws-recovery-v1"}>Release and worker rollback evidence</a></div>
+      <div className={styles.links}>
+        {evidenceLinks.map(([action, href, label]) => (
+          <a key={action} data-demo-action={action} href={href} target="_blank" rel="noopener noreferrer">
+            {label}<span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ))}
+      </div>
     </section>
     <footer>Recorded <time dateTime={evidence.checkedAt}>{evidence.checkedAt.slice(0, 10)}</time> UTC · PostgreSQL {evidence.postgresVersion.split(" ")[0]}</footer>
   </main>;
