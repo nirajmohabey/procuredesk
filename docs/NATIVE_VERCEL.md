@@ -1,7 +1,5 @@
 # Native Next.js deployment on Vercel
 
-> **Production deployment paused.** Vercel still builds previews. Before re-enabling deployment, apply the documented 0003 demo capacity migration, provision CRON_SECRET and check workspace access and expiry in staging. Once the checks pass, remove the `git.deploymentEnabled` rule for `main` in `vercel.json` in a reviewed release PR. The merge will resume automatic production builds. Manual deployments require the same checks.
-
 ## Current release status
 
 The current source runs the application directly on native Next.js App Router and Node.js, with Neon PostgreSQL. Its canonical application URL is https://procuredesk-xi.vercel.app. The root page and purchasing APIs are served by that deployment; `vercel.json` selects the Next.js preset and contains no external redirect.
