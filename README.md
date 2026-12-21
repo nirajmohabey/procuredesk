@@ -19,7 +19,7 @@ Alternatively, install the Node dependencies and PostgreSQL 17 client tools, set
 
 To test a **worker rollback**, use a full Git clone with Docker and Python 3. Run `python3 scripts/docker-rollback/run.py --output rollback-evidence.json`. The script builds images from the current checkout’s commit and the previous release commit, stops the candidate after supplier acceptance and starts the previous worker on the same database. Its JSON records both local Docker image IDs, the synthetic purchase order, the worker logs and the time until reconciliation.
 
-Opening the demo creates a private workspace with sample data and four fictional roles. You can switch roles to see both sides of an approval. A signed, HttpOnly cookie gives that browser access for 30 days. Clearing the cookie or using another browser starts a separate workspace.
+Select **Open demo workspace** to create private sample data for four fictional roles. You can switch roles to see both sides of an approval. A signed, HttpOnly cookie gives that browser access for 30 days. Clearing the cookie or using another browser requires starting a separate workspace. Viewing the page alone creates no records.
 
 ## Run locally
 

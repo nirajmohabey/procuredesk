@@ -19,7 +19,7 @@
     "build:sites": "node scripts/run-framework.mjs build",
     "start:sites": "node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js dev --config dist/server/wrangler.json --local --persist-to .wrangler/state --ip 127.0.0.1 --inspector-port 0",
     "test:session": "node --test tests/session.test.mjs",
-    "test:postgres": "node --test --test-concurrency=1 tests/postgres.integration.test.mjs",
+    "test:postgres": "node --test --test-concurrency=1 tests/postgres.integration.test.mjs tests/workspace-capacity.test.mjs",
     "db:migrate:postgres": "node scripts/migrate-postgres.mjs"
   },
   "dependencies": {
