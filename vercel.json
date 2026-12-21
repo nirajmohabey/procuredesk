@@ -1,5 +1,7 @@
 {
+  "git": { "deploymentEnabled": { "main": false } },
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "npm run build"
+  "buildCommand": "npm run build",
+  "crons": [{ "path": "/api/maintenance/expire-demos", "schedule": "15 4 * * *" }]
 }

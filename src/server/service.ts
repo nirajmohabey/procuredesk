@@ -57,11 +57,23 @@ const titles = [
   [1032, "User research participant incentives", "Tremendous", 125000, "Design", "Research", "admin", "Niraj Mohabey", "submitted", "2026-11-21T09:00:00.000Z", "Incentives for a moderated usability study with 25 participants."],
   [1031, "AWS development environment", "Amazon Web Services", 210000, "Engineering", "Infrastructure", "maya", "Maya Chen", "submitted", "2026-11-20T12:00:00.000Z", "Development environment capacity for the next release cycle."],
 ] as const;
-export async function ensureWorkspace(db: Database, owner: string, org = "atlas") {
+async function existingScope(db: Database, owner: string, org: string) {
+  const scope = await scopeFor(owner, org);
+  const row = await one(db, "SELECT seeded FROM workspaces WHERE scope=? AND owner=?", scope, owner);
+  if (!row?.seeded) throw new DomainError("WORKSPACE_REQUIRED", "Open a private demo workspace first.", 409);
+  return scope;
+}
+
+export async function ensureWorkspace(db: Database, owner: string, org = "atlas", source?: string, reset = false) {
   const scope = await scopeFor(owner, org);
   const existing = await one(db, "SELECT seeded FROM workspaces WHERE scope=? AND owner=?", scope, owner);
-  if (existing?.seeded) return scope;
-  const statements: Statement[] = [prep(db, "INSERT OR IGNORE INTO workspaces(scope,owner,org,name,secret,seeded,created_at) VALUES(?,?,?,?,?,0,?)", scope, owner, org, org === "atlas" ? "Atlas Studio" : "Nova Labs", token() + token(), now())];
+  if (existing?.seeded && !reset) return scope;
+  const statements: Statement[] = [];
+  // Source is supplied only by the server, never by the JSON request body.
+  // The local recovery harness provisions its own isolated fixtures.
+  if (source && db.dialect === "postgres") statements.push(prep(db, "SELECT pd_admit_workspace(?,?)", source, owner));
+  if (reset) statements.push(prep(db, "DELETE FROM workspaces WHERE scope=? AND owner=?", scope, owner));
+  statements.push(prep(db, "INSERT OR IGNORE INTO workspaces(scope,owner,org,name,secret,seeded,created_at) VALUES(?,?,?,?,?,0,?)", scope, owner, org, org === "atlas" ? "Atlas Studio" : "Nova Labs", token() + token(), now()));
   const gate = "EXISTS(SELECT 1 FROM workspaces WHERE scope=? AND seeded=0)";
   for (const [id, department, limit] of [["eng", "Engineering", 4800000], ["design", "Design", 1800000], ["ops", "Operations", 1200000]] as const) {
     statements.push(prep(db, `INSERT OR IGNORE INTO budgets(scope,id,department,period,limit_cents,reserved_cents,spent_cents) SELECT ?,?,?,?, ?,0,0 WHERE ${gate}`, scope, id, department, "2026-11", limit, scope));
@@ -82,7 +94,10 @@ export async function ensureWorkspace(db: Database, owner: string, org = "atlas"
     if (status === "rejected") statements.push(prep(db, `UPDATE requests SET status='rejected',event_actor='alex',reason='Please use the learning budget next quarter.',updated_at=? WHERE scope=? AND id=? AND status='submitted' AND ${gate}`,created,scope,id,scope));
   }
   statements.push(prep(db,"UPDATE workspaces SET seeded=1 WHERE scope=?",scope));
-  await db.batch(statements);
+  if (source && db.dialect === "postgres") {
+    statements.push(prep(db, "UPDATE workspaces SET demo_expires_at=now()+interval '30 days' WHERE scope=?", scope));
+  }
+  try { await db.batch(statements); } catch (error) { throw dbError(error); }
   return scope;
 }
 function requestView(r: Row) {
@@ -90,7 +105,7 @@ function requestView(r: Row) {
 }
 export async function snapshot(db: Database, owner: string, org = "atlas", actorId = "alex") {
   const actor = actorFor(actorId);
-  const scope = await ensureWorkspace(db,owner,org);
+  const scope = await existingScope(db,owner,org);
   const ownOnly = actor.role === "employee";
   const [workspace, budgetRows, requestRows, events, jobs, vendor] = await Promise.all([
     one(db,"SELECT name,org FROM workspaces WHERE scope=? AND owner=?",scope,owner),
@@ -114,6 +129,8 @@ function requestId(body: Row) { if(typeof body.requestId!=="string"||body.reques
 function dbError(error: unknown): DomainError {
   if(error instanceof DomainError)return error;
   const message=error instanceof Error?error.message:String(error);
+  if(message.includes("DEMO_CAPACITY"))return new DomainError("DEMO_CAPACITY","Demo capacity is busy. Please try again later.",429);
+  if(message.includes("WORKSPACE_FULL"))return new DomainError("WORKSPACE_FULL","This demo has reached its record limit. Reset sample data to continue.",429);
   if(message.includes("BUDGET_EXCEEDED"))return new DomainError("BUDGET_EXCEEDED","Available budget changed. This request exceeds the remaining amount. Refresh and try a smaller purchase.");
   if(message.includes("SELF_APPROVAL"))return new DomainError("SELF_APPROVAL","You cannot approve your own request.",403);
   if(message.includes("REQUEST_IMMUTABLE"))return new DomainError("REQUEST_IMMUTABLE","Submitted requests are frozen. Create a new draft to change the purchase.");
@@ -143,11 +160,11 @@ async function visibleRequest(db:Database,scope:string,id:string,actorId:string)
   if(!r||(actorFor(actorId).role==="employee"&&r.requester_id!==actorId))throw new DomainError("NOT_FOUND","Request not found.",404);
   return r;
 }
-export async function executeAction(db:Database,owner:string,body:Row,key:string):Promise<Row> {
+export async function executeAction(db:Database,owner:string,body:Row,key:string,source?:string):Promise<Row> {
   if(!body||typeof body!=="object"||typeof body.action!=="string")throw new DomainError("VALIDATION_ERROR","Choose an action.",422);
   if(!key||key.length>128||!/^[A-Za-z0-9_.:-]+$/.test(key))throw new DomainError("IDEMPOTENCY_KEY_REQUIRED","Send an Idempotency-Key of 1–128 letters, digits, dots, colons, or dashes.",422);
   const org=typeof body.org==="string"?body.org:"atlas", actorId=typeof body.actor==="string"?body.actor:"alex";
-  const actor=actorFor(actorId),scope=await ensureWorkspace(db,owner,org),action=body.action;
+  const actor=actorFor(actorId),scope=await existingScope(db,owner,org),action=body.action;
   const hash=await canonicalHash({method:"POST",action,org,actor:actorId,body});
   const prior=await priorResult(db,scope,actorId,action,key,hash);if(prior)return prior;
   if(action==="create"||action==="update") {
@@ -197,7 +214,7 @@ export async function executeAction(db:Database,owner:string,body:Row,key:string
     catch(error){const existing=await one(db,"SELECT body_hash FROM receipts WHERE scope=? AND event_id=?",scope,eventId);if(existing&&existing.body_hash!==verified.hash)throw new DomainError("EVENT_CONFLICT","This provider event ID was already used for a different receipt.");throw error;}
   }
   if(action==="lab") {canApprove(actorId);return {ok:true,...await runLab(db,owner)};}
-  if(action==="reset") {if(actor.role!=="administrator")throw new DomainError("FORBIDDEN","Only the workspace administrator can reset sample data.",403);await prep(db,"DELETE FROM workspaces WHERE scope=? AND owner=?",scope,owner).run();await ensureWorkspace(db,owner,org);return {ok:true};}
+  if(action==="reset") {if(actor.role!=="administrator")throw new DomainError("FORBIDDEN","Only the workspace administrator can reset sample data.",403);await ensureWorkspace(db,owner,org,source,true);return {ok:true};}
   throw new DomainError("VALIDATION_ERROR","Unknown action.",422);
 }
 export async function claimDispatch(db:Database,scope:string,nowMs=Date.now(),jobId?:string):Promise<(Row & {leaseToken:string;leaseUntil:number;attempts:number})|null> {

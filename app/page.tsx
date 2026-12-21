@@ -83,17 +83,19 @@ export default function Home() {
   const menuToggle = useRef<HTMLButtonElement>(null);
   const navigationPanel = useRef<HTMLElement>(null);
 
-  const load = useCallback(async (quiet = false) => {
+  const load = useCallback(async (quiet = false, open = false) => {
     if (context.current.actorId !== actorId || context.current.org !== org) return;
     const sequence = ++loadSequence.current;
     const current = () => sequence === loadSequence.current && context.current.actorId === actorId && context.current.org === org;
     if (!quiet) setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/workspace?actor=${encodeURIComponent(actorId)}&org=${encodeURIComponent(org)}`, { cache: "no-store" });
+      const response = await fetch(`/api/workspace?actor=${encodeURIComponent(actorId)}&org=${encodeURIComponent(org)}`, open
+        ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actor: actorId, org }) }
+        : { cache: "no-store" });
       const result = await response.json() as Record<string, any>;
       if (!response.ok) throw new Error(result.error?.message || "Your workspace could not be loaded.");
-      if (current()) setData(result as Snapshot);
+      if (current()) setData(result.needsWorkspace ? null : result as Snapshot);
     } catch (e) { if (current()) setError(e instanceof Error ? e.message : "Your workspace could not be loaded."); }
     finally { if (current()) setLoading(false); }
   }, [actorId, org]);
@@ -132,7 +134,7 @@ export default function Home() {
     try {
       const response = await fetch("/api/actions", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify(payload) });
       const result = await response.json() as Record<string, any>;
-      if (!response.ok) { if (response.status === 409) await load(true); throw new Error(result.error?.message || "This action could not be completed."); }
+      if (!response.ok) { if (response.status === 409 || result.error?.code === "WORKSPACE_REQUIRED") await load(true); throw new Error(result.error?.message || "This action could not be completed."); }
       actionKeys.current.delete(intent);
       await load(true);
       if (success) setToast({ message: success });
@@ -212,6 +214,12 @@ export default function Home() {
       <main id="main-content" className="main-content">
         <div className="demo-notice"><span className="notice-icon"><FlaskConical size={15} /></span><span><strong>This browser has its own private demo workspace.</strong> Explore the purchasing workflow. No real purchases are made.</span><button data-demo-action="open_guide" onClick={() => setModal({ type: "help" })}>How it works</button></div>
         {loading && <div className="loading-state" role="status"><Loader2 className="spin" size={25} /><h2>Opening your workspace</h2><p>Getting your requests and budgets ready.</p></div>}
+        {!loading && !error && !data && <div className="loading-state">
+          <Building2 size={28} aria-hidden="true" />
+          <h2>Try {org === "atlas" ? "Atlas Studio" : "Nova Labs"}</h2>
+          <p>Review sample purchases and track spending in a private workspace for this browser.</p>
+          <button className="button button-primary" onClick={() => void load(false, true)}>Open demo workspace</button>
+        </div>}
         {!loading && error && <div className="load-error" role="alert"><AlertCircle size={30} /><h2>We couldn’t open this workspace</h2><p>{error}</p><div><button className="button button-primary" onClick={() => void load()}><RefreshCw size={16} />Try again</button></div></div>}
         {!loading && !error && data && <>
           {view === "overview" && <>

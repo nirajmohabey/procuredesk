@@ -1,5 +1,7 @@
 # Native Next.js deployment on Vercel
 
+> **Production deployment paused.** Vercel still builds previews. Before re-enabling deployment, apply the documented 0003 demo capacity migration, provision CRON_SECRET and check workspace access and expiry in staging. Once the checks pass, remove the `git.deploymentEnabled` rule for `main` in `vercel.json` in a reviewed release PR. The merge will resume automatic production builds. Manual deployments require the same checks.
+
 ## Current release status
 
 The current source runs the application directly on native Next.js App Router and Node.js, with Neon PostgreSQL. Its canonical application URL is https://procuredesk-xi.vercel.app. The root page and purchasing APIs are served by that deployment; `vercel.json` selects the Next.js preset and contains no external redirect.
@@ -113,3 +115,9 @@ No backup restoration drill, production-load benchmark, external vendor contract
 ## Historical release evidence
 
 [VERIFICATION.md](VERIFICATION.md), [PURCHASING_PILOT.md](PURCHASING_PILOT.md), and their screenshots describe the earlier **Sites/D1 release**. Preserve their dates, commits, 16 SQLite tests, 25 race fixtures, five hosted checks, and internal AI-assisted simulated pilot scope. They do not establish native Vercel/PostgreSQL acceptance. [ARCHITECTURE.md](ARCHITECTURE.md) and [ENVIRONMENT.md](ENVIRONMENT.md) also retain the earlier Sites/D1 context; this document describes the native deployment instead.
+
+## Demo workspace admission and cleanup
+
+Apply `0003_demo_capacity.sql` through the existing PostgreSQL migrator before promotion. Keep this additive migration in place during an application rollback. Set a dedicated random `CRON_SECRET` of at least 32 characters in Vercel. Without the secret the cleanup route rejects requests. The daily job removes up to 100 expired demo workspaces with their dependent records. It covers new browser allocations and explicit resets after this migration. Older records and independent recovery fixtures have no expiration date and require separate review.
+
+Only a same-origin POST can open a demo. Hosted allocation requires the Vercel-provided source address. PostgreSQL retains a keyed digest and session identifier for admissions, pruning entries older than 24 hours on the next allocation. Local development shares one source. The last 24 hours allow four new workspaces or resets per session, eight per source and sixty globally. At most 500 browser demos can coexist. Allocation runs one transaction at a time, returning HTTP 429 on contention or a full quota. A workspace supports up to 500 recorded mutations before a reset. Browser sessions are anonymous, so shared networks can encounter the source limit.

@@ -1,4 +1,6 @@
 import { cookies } from "next/headers";
+import { createHmac } from "node:crypto";
+import { isIP } from "node:net";
 import { attachDatabasePool } from "@vercel/functions";
 import { createPostgresDatabase } from "./postgres";
 import { issueSession, verifySession } from "./session";
@@ -17,13 +19,23 @@ export function database(): Database {
   }
   return runtime.procuredeskDatabase.database;
 }
-export async function owner() {
+function sessionSecret() {
   const secret = process.env.SESSION_SECRET;
   if (!secret || Buffer.byteLength(secret, "utf8") < 32) throw new DomainError("SESSION_UNAVAILABLE", "Private demo sessions are temporarily unavailable.", 503);
+  return secret;
+}
+export function admissionSource(request: Request) {
+  const source = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for") : "127.0.0.1";
+  if (!source || !isIP(source)) throw new DomainError("SOURCE_UNAVAILABLE", "Could not verify the request source.", 503);
+  return createHmac("sha256", sessionSecret()).update("workspace-source:" + source).digest("hex");
+}
+export async function owner(create = false) {
+  const secret = sessionSecret();
   const jar = await cookies();
   const cookieName = process.env.VERCEL === "1" ? "__Host-procuredesk-session" : "procuredesk-session";
   const existing = verifySession(jar.get(cookieName)?.value, secret);
   if (existing) return existing;
+  if (!create) throw new DomainError("WORKSPACE_REQUIRED", "Open a private demo workspace first.", 401);
   const session = issueSession(secret);
   jar.set(cookieName, session.token, { httpOnly: true, secure: process.env.VERCEL === "1", sameSite: "lax", path: "/", maxAge: session.maxAge });
   return session.owner;

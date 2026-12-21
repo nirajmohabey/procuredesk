@@ -128,8 +128,11 @@ test('PG03: concurrent approval keys and input collisions roll back atomically',
 test('PG04: tenant isolation and persona authorization remain server-side',{timeout:180000},async()=>{
  const f=await fixture(),requestId=await submitted(f);
  await rejected(action(f,'approve',{requestId},'jordan'),'FORBIDDEN');await rejected(action(f,'approve',{requestId},'maya'),'FORBIDDEN');
+ await service.ensureWorkspace(db,f.owner,'nova');
  await rejected(service.executeAction(db,f.owner,{action:'approve',actor:'alex',org:'nova',requestId},key()),'NOT_FOUND');
- const otherOwner='pg-integration-'+randomUUID();owners.add(otherOwner);await rejected(service.executeAction(db,otherOwner,{action:'approve',actor:'alex',org:'atlas',requestId},key()),'NOT_FOUND');
+ const otherOwner='pg-integration-'+randomUUID();owners.add(otherOwner);
+ await service.ensureWorkspace(db,otherOwner,'atlas');
+ await rejected(service.executeAction(db,otherOwner,{action:'approve',actor:'alex',org:'atlas',requestId},key()),'NOT_FOUND');
  const own=await submitted(f,1000,'alex');await rejected(action(f,'approve',{requestId:own},'alex'),'SELF_APPROVAL');
  assert.equal((await budget(f)).reserved_cents,0);
 });
