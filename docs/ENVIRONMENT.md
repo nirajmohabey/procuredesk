@@ -9,7 +9,7 @@ Implementation date: November 23, 2026.
 | Local npm | 11.20.0 |
 | CI Node.js target | 24 |
 | React | 19.2.6 |
-| Next.js API compatibility | 16.3.4 |
+| Next.js API compatibility | 16.5.3 |
 | Vinext | 1.0.0-beta.5 |
 | Vite | 8.0.13 |
 | TypeScript | 5.9.3 |
