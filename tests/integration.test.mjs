@@ -76,6 +76,23 @@ async function receipt(f, orderId, overrides = {}, options = {}) {
   return { raw, timestamp, signature, args: [f.scope, raw, timestamp, signature] };
 }
 
+test('reset retries preserve subsequent work and the complete employee approval list', async () => {
+  const f = await fixture();
+  const retry = key();
+  await action(f, 'reset', {}, 'admin', retry);
+  const initial = await service.snapshot(f.db, f.owner, f.org, 'maya');
+  const expected = initial.requests.filter(r => r.status === 'submitted');
+  assert.ok(expected.length);
+  const id = await submitted(f);
+  const replay = await action(f, 'reset', {}, 'admin', retry);
+  assert.equal(replay.replayed, true);
+  await assert.rejects(action(f, 'reset', { extra: true }, 'admin', retry), {code:'IDEMPOTENCY_CONFLICT'});
+  const after = await service.snapshot(f.db, f.owner, f.org, 'maya');
+  assert.equal(after.requests[0].id, id);
+  assert.ok(after.requests.every(r => r.requesterId === 'maya'));
+  assert.deepEqual(after.requests.slice(1).filter(r => r.status === 'submitted'), expected);
+});
+
 test('queue batches target one workspace and job and retry only unfinished records', async () => {
   const f = await fixture();
   const first = await approved(f, { amountCents: 2000 });
@@ -129,6 +146,7 @@ test('T02/T03: concurrent approval retries create one order and bind keys to inp
   assert.equal(outcomes.filter(item => item.ok).length, 2, JSON.stringify(outcomes));
   const { replayed: _firstReplay, ...firstValue } = outcomes[0].value;
   const { replayed: _secondReplay, ...secondValue } = outcomes[1].value;
+  assert.equal([_firstReplay, _secondReplay].filter(Boolean).length, 1);
   assert.deepEqual(firstValue, secondValue);
   assert.equal(await count(f, 'purchase_orders'), 1);
   assert.equal((await budget(f)).reserved_cents, 7000);

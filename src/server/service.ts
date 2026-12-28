@@ -1,3 +1,4 @@
+import type { QueryResultRow as Row } from "pg";
 import { z } from "zod";
 
 /** Small D1 contract shared by the Worker and the independent SQLite integration harness. */
@@ -8,7 +9,7 @@ export interface Statement {
   run(): Promise<{ results?: unknown[]; meta?: { changes?: number } }>;
 }
 export interface Database { readonly dialect?: "postgres" | "sqlite"; prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown[]>; }
-type Row = Record<string, any>;
+type Payload = Record<string, unknown>;
 export class DomainError extends Error {
   code: string; status: number;
   constructor(code: string, message: string, status = 409) { super(message); this.code = code; this.status = status; }
@@ -28,7 +29,7 @@ function canApprove(id: string) { const a = actorFor(id); if (!["approver", "adm
 function canCreate(id: string) { const a = actorFor(id); if (a.role === "finance") throw new DomainError("FORBIDDEN", "Finance has read-only access.", 403); }
 function stable(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable((value as Row)[k])}`).join(",")}}`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable((value as Payload)[k])}`).join(",")}}`;
   return JSON.stringify(value) ?? "null";
 }
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -64,7 +65,7 @@ async function existingScope(db: Database, owner: string, org: string) {
   return scope;
 }
 
-export async function ensureWorkspace(db: Database, owner: string, org = "atlas", source?: string, reset = false) {
+export async function ensureWorkspace(db: Database, owner: string, org = "atlas", source?: string, reset?: { actor: string; key: string; hash: string }) {
   const scope = await scopeFor(owner, org);
   const existing = await one(db, "SELECT seeded FROM workspaces WHERE scope=? AND owner=?", scope, owner);
   if (existing?.seeded && !reset) return scope;
@@ -72,7 +73,12 @@ export async function ensureWorkspace(db: Database, owner: string, org = "atlas"
   // Source is supplied only by the server, never by the JSON request body.
   // The local recovery harness provisions its own isolated fixtures.
   if (source && db.dialect === "postgres") statements.push(prep(db, "SELECT pd_admit_workspace(?,?)", source, owner));
-  if (reset) statements.push(prep(db, "DELETE FROM workspaces WHERE scope=? AND owner=?", scope, owner));
+  if (reset) {
+    // A retry must not remove work created after the original reset.
+    statements.push(prep(db, `DELETE FROM workspaces WHERE scope=? AND owner=? AND NOT EXISTS
+      (SELECT 1 FROM idempotency WHERE scope=? AND actor=? AND operation='reset' AND key=?)`,
+      scope, owner, scope, reset.actor, reset.key));
+  }
   statements.push(prep(db, "INSERT OR IGNORE INTO workspaces(scope,owner,org,name,secret,seeded,created_at) VALUES(?,?,?,?,?,0,?)", scope, owner, org, org === "atlas" ? "Atlas Studio" : "Nova Labs", token() + token(), now()));
   const gate = "EXISTS(SELECT 1 FROM workspaces WHERE scope=? AND seeded=0)";
   for (const [id, department, limit] of [["eng", "Engineering", 4800000], ["design", "Design", 1800000], ["ops", "Operations", 1200000]] as const) {
@@ -97,6 +103,10 @@ export async function ensureWorkspace(db: Database, owner: string, org = "atlas"
   if (source && db.dialect === "postgres") {
     statements.push(prep(db, "UPDATE workspaces SET demo_expires_at=now()+interval '30 days' WHERE scope=?", scope));
   }
+  if (reset) {
+    statements.push(prep(db, "INSERT INTO idempotency(scope,actor,operation,key,hash,result,created_at) VALUES(?,?,'reset',?,?,?,?)",
+      scope, reset.actor, reset.key, reset.hash, JSON.stringify({ok:true}), now()));
+  }
   try { await db.batch(statements); } catch (error) { throw dbError(error); }
   return scope;
 }
@@ -110,7 +120,9 @@ export async function snapshot(db: Database, owner: string, org = "atlas", actor
   const [workspace, budgetRows, requestRows, events, jobs, vendor] = await Promise.all([
     one(db,"SELECT name,org FROM workspaces WHERE scope=? AND owner=?",scope,owner),
     many(db,"SELECT * FROM budgets WHERE scope=? ORDER BY limit_cents DESC",scope),
-    many(db,`SELECT r.*,p.id AS order_id,p.status AS order_status FROM requests r LEFT JOIN purchase_orders p ON p.scope=r.scope AND p.request_id=r.id WHERE r.scope=? ${ownOnly ? "AND r.requester_id=?" : ""} ORDER BY r.number DESC LIMIT 500`,...([scope,...(ownOnly?[actorId]:[])])),
+    // The demo action cap bounds growth, but the seed rows come in addition.
+    // All visible requests feed the approval queue, purchase counts and totals.
+    many(db,`SELECT r.*,p.id AS order_id,p.status AS order_status FROM requests r LEFT JOIN purchase_orders p ON p.scope=r.scope AND p.request_id=r.id WHERE r.scope=? ${ownOnly ? "AND r.requester_id=?" : ""} ORDER BY r.number DESC`,...([scope,...(ownOnly?[actorId]:[])])),
     many(db,`SELECT a.* FROM audit a WHERE a.scope=? ${ownOnly?"AND EXISTS(SELECT 1 FROM requests r WHERE r.scope=a.scope AND r.id=a.request_id AND r.requester_id=?)":""} ORDER BY a.created_at DESC, a.id DESC LIMIT 250`,...([scope,...(ownOnly?[actorId]:[])])),
     ownOnly?Promise.resolve([]):many(db,"SELECT * FROM outbox WHERE scope=? ORDER BY created_at DESC LIMIT 100",scope),
     ownOnly?Promise.resolve([]):many(db,"SELECT * FROM vendor_orders WHERE scope=? ORDER BY accepted_at DESC LIMIT 100",scope),
@@ -125,7 +137,7 @@ export async function snapshot(db: Database, owner: string, org = "atlas", actor
 }
 const input = z.object({title:z.string().trim().min(3).max(120),vendor:z.string().trim().min(2).max(80),amountCents:z.number().int().min(1).max(100000000),department:z.enum(["Engineering","Design","Operations"]),category:z.enum(["Equipment","Software","Office","Infrastructure","Learning","Research","Other"]),neededBy:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>{const d=new Date(`${s}T00:00:00.000Z`);return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===s;},"Enter a valid calendar date"),description:z.string().trim().min(10).max(2000)});
 function parseInput(value: unknown) { const r=input.safeParse(value); if(!r.success) throw new DomainError("VALIDATION_ERROR",r.error.issues.map(i=>`${i.path.join(".")}: ${i.message}`).join("; "),422); return r.data; }
-function requestId(body: Row) { if(typeof body.requestId!=="string"||body.requestId.length>80) throw new DomainError("VALIDATION_ERROR","A valid request ID is required.",422);return body.requestId; }
+function requestId(body: Payload) { if(typeof body.requestId!=="string"||body.requestId.length>80) throw new DomainError("VALIDATION_ERROR","A valid request ID is required.",422);return body.requestId; }
 function dbError(error: unknown): DomainError {
   if(error instanceof DomainError)return error;
   const message=error instanceof Error?error.message:String(error);
@@ -145,7 +157,7 @@ async function priorResult(db: Database,scope:string,actor:string,action:string,
   if(r.hash!==hash)throw new DomainError("IDEMPOTENCY_CONFLICT","This retry key was already used for different input.");
   return {...JSON.parse(r.result),replayed:true};
 }
-async function mutate(db:Database,scope:string,actor:string,action:string,key:string,hash:string,statements:Statement[],result:Row,assertChange=true) {
+async function mutate(db:Database,scope:string,actor:string,action:string,key:string,hash:string,statements:Statement[],result:Payload,assertChange=true) {
   const prior=await priorResult(db,scope,actor,action,key,hash);if(prior)return prior;
   const guard=token();
   // SQLite serializes writers. PostgreSQL needs an explicit per-workspace
@@ -160,7 +172,7 @@ async function visibleRequest(db:Database,scope:string,id:string,actorId:string)
   if(!r||(actorFor(actorId).role==="employee"&&r.requester_id!==actorId))throw new DomainError("NOT_FOUND","Request not found.",404);
   return r;
 }
-export async function executeAction(db:Database,owner:string,body:Row,key:string,source?:string):Promise<Row> {
+export async function executeAction(db:Database,owner:string,body:Payload,key:string,source?:string):Promise<Payload> {
   if(!body||typeof body!=="object"||typeof body.action!=="string")throw new DomainError("VALIDATION_ERROR","Choose an action.",422);
   if(!key||key.length>128||!/^[A-Za-z0-9_.:-]+$/.test(key))throw new DomainError("IDEMPOTENCY_KEY_REQUIRED","Send an Idempotency-Key of 1–128 letters, digits, dots, colons, or dashes.",422);
   const org=typeof body.org==="string"?body.org:"atlas", actorId=typeof body.actor==="string"?body.actor:"alex";
@@ -214,7 +226,17 @@ export async function executeAction(db:Database,owner:string,body:Row,key:string
     catch(error){const existing=await one(db,"SELECT body_hash FROM receipts WHERE scope=? AND event_id=?",scope,eventId);if(existing&&existing.body_hash!==verified.hash)throw new DomainError("EVENT_CONFLICT","This provider event ID was already used for a different receipt.");throw error;}
   }
   if(action==="lab") {canApprove(actorId);return {ok:true,...await runLab(db,owner)};}
-  if(action==="reset") {if(actor.role!=="administrator")throw new DomainError("FORBIDDEN","Only the workspace administrator can reset sample data.",403);await ensureWorkspace(db,owner,org,source,true);return {ok:true};}
+  if (action === "reset") {
+    if (actor.role !== "administrator") throw new DomainError("FORBIDDEN","Only the workspace administrator can reset sample data.",403);
+    try {
+      await ensureWorkspace(db, owner, org, source, { actor: actorId, key, hash });
+      return {ok:true};
+    } catch (error) {
+      const replay = await priorResult(db, scope, actorId, action, key, hash);
+      if (replay) return replay;
+      throw error;
+    }
+  }
   throw new DomainError("VALIDATION_ERROR","Unknown action.",422);
 }
 export async function claimDispatch(db:Database,scope:string,nowMs=Date.now(),jobId?:string):Promise<(Row & {leaseToken:string;leaseUntil:number;attempts:number})|null> {

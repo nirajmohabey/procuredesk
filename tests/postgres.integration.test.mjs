@@ -73,10 +73,10 @@ async function race(argsList,options={}){
  }));
  try{return await Promise.all(promises);}finally{await Promise.all(workers.map(worker=>worker.terminate()));}
 }
-async function fixture(){
+async function fixture({keepSeeds=false}={}){
  const owner='pg-integration-'+randomUUID();owners.add(owner);const org='atlas';
  await service.ensureWorkspace(db,owner,org);const scope=await service.scopeFor(owner,org);
- const f={db,owner,org,scope};await clear(f);return f;
+ const f={db,owner,org,scope};if(!keepSeeds)await clear(f);return f;
 }
 async function clear(f){await db.batch([
  db.prepare('DELETE FROM requests WHERE scope=?').bind(f.scope),
@@ -98,6 +98,54 @@ async function receipt(f,orderId,options={}){
  const raw=JSON.stringify({eventId:'evt-'+randomUUID(),orderId,amountCents:7000,currency:'USD',...options}),timestamp=String(Math.floor(Date.now()/1000));
  return [f.scope,raw,timestamp,await service.signReceipt(secret,raw,timestamp)];
 }
+
+test('PG12: older approvals remain visible after 489 drafts push the workspace above 500 requests', async () => {
+  const f = await fixture({keepSeeds: true});
+  const snapshot = () => service.snapshot(db, f.owner, f.org, 'alex');
+  const pendingIds = ['REQ-1031', 'REQ-1032', 'REQ-1040', 'REQ-1041', 'REQ-1042'];
+  function checkPending(state, ids, cents) {
+    const pending = state.requests.filter(r => r.status === 'submitted');
+    assert.deepEqual(pending.map(r => r.id).sort(), ids);
+    assert.equal(pending.reduce((sum, r) => sum + r.amountCents, 0), cents);
+  }
+
+  const initial = await snapshot();
+  assert.equal(initial.requests.length, 12);
+  checkPending(initial, pendingIds, 1292900);
+  // Clone the seed draft in one statement. REQ-1031 now falls exactly one row past 500.
+  await db.prepare(`
+    INSERT INTO requests(scope,id,number,title,vendor,amount_cents,budget_id,department,category,
+                         needed_by,description,status,requester_id,requester_name,event_actor,created_at,updated_at)
+    SELECT scope,'REQ-' || n,n,title,vendor,amount_cents,budget_id,department,category,
+           needed_by,description,status,requester_id,requester_name,event_actor,
+           '2026-11-24T10:00:00.000Z','2026-11-24T10:00:00.000Z'
+    FROM requests CROSS JOIN generate_series(1043,1531) AS drafts(n)
+    WHERE scope=? AND id='REQ-1033' AND status='draft'
+  `).bind(f.scope).run();
+  assert.equal(await count(f, 'requests'), 501);
+  checkPending(await snapshot(), pendingIds, 1292900);
+
+  const before = await budget(f);
+  const approval = await action(f, 'approve', {requestId: 'REQ-1031'}, 'alex');
+  assert.equal(approval.orderId, 'PO-1031');
+  const approvedState = await snapshot();
+  checkPending(approvedState, pendingIds.slice(1), 1082900);
+  const request = approvedState.requests.find(r => r.id === 'REQ-1031');
+  assert.equal(request?.status, 'approved');
+  assert.equal(request.orderId, approval.orderId);
+  assert.equal((await budget(f)).reserved_cents, before.reserved_cents + 210000);
+
+  const resetKey = key();
+  await action(f, 'reset', {}, 'admin', resetKey);
+  const restored = await snapshot();
+  assert.equal(restored.requests.length, 12);
+  checkPending(restored, pendingIds, 1292900);
+  assert.deepEqual(await budget(f), before);
+  const saved = await submitted(f);
+  const replay = await action(f, 'reset', {}, 'admin', resetKey);
+  assert.equal(replay.replayed, true);
+  assert.ok((await snapshot()).requests.some(row => row.id === saved));
+});
 
 test('PG01: 25 independent-connection approval races preserve one reservation',{timeout:600000},async()=>{
  const f=await fixture();

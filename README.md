@@ -49,6 +49,8 @@ The database migration is an explicit maintainer operation before promotion. Req
 4. Simulate the intended order's receipt. Reserved funds become spent; available funds remain unchanged by fulfillment. Inspect its timeline and budget ledger.
 5. Run Reliability lab as Alex or Niraj. Jordan is read-only finance; only the Niraj administrator persona can reset the selected demonstration organization.
 
+The approval queue and pending amount include every submitted request visible to the selected persona, including older seed requests. The overview previews four rows. Retrying a reset with its original key in the newly seeded workspace preserves later changes.
+
 **Queue for dispatch** requeues a stopped job but does not send it. After the queue action, use **Dispatch next order** separately. An active lease must expire before requeue. See the [operator handoff](docs/OPERATOR_HANDOFF.md) for recovery and escalation.
 
 ## Accounting and authorization

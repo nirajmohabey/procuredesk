@@ -35,6 +35,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm ci --prefix aws --no-audit --no-fund
       - run: npm --prefix aws run package
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run db:migrate:postgres
@@ -76,4 +77,3 @@ jobs:
           name: docker-rollback-evidence
           path: rollback-evidence.json
           if-no-files-found: error
-

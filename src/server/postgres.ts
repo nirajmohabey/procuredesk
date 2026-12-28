@@ -37,7 +37,8 @@ export function postgresPlaceholders(sql: string): string {
 }
 
 function translate(source: string, values: unknown[], context?: BatchContext) {
-  let sql = source.trim().replace(/;\s*$/, ""), args = [...values];
+  let sql = source.trim().replace(/;\s*$/, "");
+  const args = [...values];
   if (/^INSERT\s+OR\s+IGNORE\s+INTO\b/i.test(sql)) {
     if (/\bON\s+CONFLICT\b/i.test(sql)) throw new Error("Ambiguous INSERT OR IGNORE translation");
     sql = sql.replace(/^INSERT\s+OR\s+IGNORE\s+INTO\b/i, "INSERT INTO") + " ON CONFLICT DO NOTHING";
