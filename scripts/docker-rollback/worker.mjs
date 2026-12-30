@@ -3,6 +3,8 @@ import { writeSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPostgresDatabase } from './src/server/postgres.ts';
 import { ensureWorkspace, executeAction, handleReceipt, processDispatch, scopeFor, signReceipt } from './src/server/service.ts';
+// A date in the future, whatever day this runs.
+const NEEDED_BY = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
 // The runner creates a private database container with no ports or external network.
 const url = new URL(process.env.DATABASE_URL);
@@ -22,7 +24,7 @@ async function candidate() {
   ]);
   const act = (action, actor, fields) => executeAction(db, owner, { action, actor, org: 'atlas', ...fields }, crypto.randomUUID());
   const { requestId } = await act('create', 'maya', { title: 'Replacement workshop tool', vendor: 'Test supplier',
-    amountCents: 7000, department: 'Engineering', category: 'Equipment', neededBy: '2026-12-08',
+    amountCents: 7000, department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY,
     description: 'Container rollback purchase fixture.' });
   await act('submit', 'maya', { requestId });
   const { orderId } = await act('approve', 'alex', { requestId });

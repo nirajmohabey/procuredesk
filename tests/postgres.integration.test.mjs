@@ -6,6 +6,8 @@ import {Worker} from 'node:worker_threads';
 import {createPostgresDatabase} from '../src/server/postgres.ts';
 import * as service from '../src/server/service.ts';
 import {publishDispatchBatch} from '../src/server/queue-dispatch.ts';
+// A date in the future, whatever day this runs.
+const NEEDED_BY = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
 try{process.loadEnvFile?.('.env.local');}catch(error){if(error.code!=='ENOENT')throw error;}
 const connectionString=process.env.POSTGRES_TEST_DATABASE_URL||process.env.DATABASE_URL_UNPOOLED||process.env.DATABASE_URL;
@@ -86,10 +88,12 @@ async function clear(f){await db.batch([
 ]);}
 const action=(f,actionName,fields={},actor='maya',idempotencyKey=key())=>service.executeAction(db,f.owner,{action:actionName,actor,org:f.org,...fields},idempotencyKey);
 async function submitted(f,amountCents=7000,actor='maya'){
- const result=await action(f,'create',{title:'PostgreSQL test purchase',vendor:'Test vendor',amountCents,department:'Engineering',category:'Equipment',neededBy:'2026-11-30',description:'An isolated PostgreSQL acceptance fixture.'},actor);
+ const result=await action(f,'create',{title:'PostgreSQL test purchase',vendor:'Test vendor',amountCents,department:'Engineering',category:'Equipment',neededBy:NEEDED_BY,description:'An isolated PostgreSQL acceptance fixture.'},actor);
  await action(f,'submit',{requestId:result.requestId},actor);return result.requestId;
 }
 async function approved(f,amount=7000){const requestId=await submitted(f,amount);const result=await action(f,'approve',{requestId},'alex');return {requestId,orderId:result.orderId};}
+/** The vendor has the order, and no worker has acknowledged it yet. */
+async function accepted(f,amount=7000){const order=await approved(f,amount);await db.prepare('INSERT INTO vendor_orders(scope,order_id,amount_cents,accepted_at) VALUES(?,?,?,?)').bind(f.scope,order.orderId,amount,new Date().toISOString()).run();return order;}
 const budget=f=>db.prepare("SELECT * FROM budgets WHERE scope=? AND id='eng'").bind(f.scope).first();
 const count=async(f,table)=>(await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE scope=?`).bind(f.scope).first()).n;
 async function rejected(promise,code){try{await promise;assert.fail('Expected '+code);}catch(error){if(error.code==='ERR_ASSERTION')throw error;assert.equal(error.code,code,error.message);}}
@@ -163,7 +167,7 @@ test('PG02: first-use seeding and request-number allocation survive concurrent c
  const owner='pg-integration-'+randomUUID();owners.add(owner);
  const seeded=await race([[owner,'atlas'],[owner,'atlas']],{ensure:true});assert.ok(seeded.every(x=>x.ok),JSON.stringify(seeded));
  const scope=await service.scopeFor(owner,'atlas');assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM requests WHERE scope=?').bind(scope).first()).n,12);
- const input={action:'create',actor:'maya',org:'atlas',title:'Concurrent draft allocation',vendor:'Test vendor',amountCents:100,department:'Engineering',category:'Equipment',neededBy:'2026-11-30',description:'Both valid creates must get different request numbers.'};
+ const input={action:'create',actor:'maya',org:'atlas',title:'Concurrent draft allocation',vendor:'Test vendor',amountCents:100,department:'Engineering',category:'Equipment',neededBy:NEEDED_BY,description:'Both valid creates must get different request numbers.'};
  const creates=await race([[owner,input,key()],[owner,input,key()]]);assert.ok(creates.every(x=>x.ok),JSON.stringify(creates));
  const numbers=await db.prepare('SELECT number FROM requests WHERE scope=? AND id IN (?,?)').bind(scope,...creates.map(x=>x.value.requestId)).all();assert.equal(new Set(numbers.results.map(x=>x.number)).size,2);
 });
@@ -185,7 +189,7 @@ test('PG04: tenant isolation and persona authorization remain server-side',{time
  assert.equal((await budget(f)).reserved_cents,0);
 });
 test('PG05: concurrent early signed receipts transfer once; acknowledgement cannot regress',{timeout:180000},async()=>{
- const f=await fixture(),{requestId,orderId}=await approved(f),args=await receipt(f,orderId);
+ const f=await fixture(),{requestId,orderId}=await accepted(f),args=await receipt(f,orderId);
  const outcomes=await race([args,args],{receipt:true});assert.ok(outcomes.every(x=>x.ok),JSON.stringify(outcomes));assert.equal(await count(f,'receipts'),1);
  assert.equal((await budget(f)).reserved_cents,0);assert.equal((await budget(f)).spent_cents,7000);
  await service.processDispatch(db,f.scope);
@@ -194,11 +198,11 @@ test('PG05: concurrent early signed receipts transfer once; acknowledgement cann
  const collision=await receipt(f,orderId,{eventId:JSON.parse(args[1]).eventId,amountCents:6999});await rejected(service.handleReceipt(db,...collision),'EVENT_CONFLICT');assert.equal((await budget(f)).spent_cents,7000);
 });
 test('PG06: different receipt events racing on one order cannot double-transfer',{timeout:180000},async()=>{
- const f=await fixture(),{orderId}=await approved(f),one=await receipt(f,orderId),two=await receipt(f,orderId);
+ const f=await fixture(),{orderId}=await accepted(f),one=await receipt(f,orderId),two=await receipt(f,orderId);
  const outcomes=await race([one,two],{receipt:true});assert.ok(outcomes.every(x=>x.ok),JSON.stringify(outcomes));assert.equal(await count(f,'receipts'),2);assert.equal((await budget(f)).reserved_cents,0);assert.equal((await budget(f)).spent_cents,7000);
 });
 test('PG07: receipt key reuse for two orders commits only one movement',{timeout:180000},async()=>{
- const f=await fixture(),a=await approved(f,3000),b=await approved(f,3000),sharedKey=key();
+ const f=await fixture(),a=await accepted(f,3000),b=await accepted(f,3000),sharedKey=key();
  const outcomes=await race([a,b].map(({orderId})=>[f.owner,{action:'receive',actor:'alex',org:f.org,orderId},sharedKey]));assert.equal(outcomes.filter(x=>x.ok).length,1,JSON.stringify(outcomes));assert.equal(outcomes.find(x=>!x.ok).error.code,'IDEMPOTENCY_CONFLICT');assert.equal(await count(f,'receipts'),1);assert.equal((await budget(f)).spent_cents,3000);assert.equal((await budget(f)).reserved_cents,3000);
 });
 test('PG08: crashed delivery, stale leases, exhaustion, requeue and separate dispatch stay safe',{timeout:180000},async()=>{
@@ -219,14 +223,14 @@ test('PG09: database constraints and transaction-local row-count guard roll back
  assert.equal((await budget(f)).spent_cents,0);assert.equal((await budget(f)).reserved_cents,0);
 });
 test('PG10: receipt races with another approval and with dispatch preserve the ledger',{timeout:180000},async()=>{
- const f=await fixture(),first=await approved(f),waiting=await submitted(f);
+ const f=await fixture(),first=await accepted(f),waiting=await submitted(f);
  const outcomes=await race([
   [f.owner,{action:'receive',actor:'alex',org:f.org,orderId:first.orderId},key()],
   [f.owner,{action:'approve',actor:'alex',org:f.org,requestId:waiting},key()],
  ]);
  assert.equal(outcomes[0].ok,true,JSON.stringify(outcomes));assert.equal(outcomes[1].ok,false);assert.equal(outcomes[1].error.code,'BUDGET_EXCEEDED');
  assert.equal((await budget(f)).reserved_cents,0);assert.equal((await budget(f)).spent_cents,7000);assert.equal(await count(f,'purchase_orders'),1);
- await clear(f);const second=await approved(f);
+ await clear(f);const second=await accepted(f);
  const dispatchAndReceipt=await race([
   [f.owner,{action:'dispatch',actor:'alex',org:f.org},key()],
   [f.owner,{action:'receive',actor:'alex',org:f.org,orderId:second.orderId},key()],
