@@ -128,14 +128,20 @@ export async function snapshot(db: Database, owner: string, org = "atlas", actor
     ownOnly?Promise.resolve([]):many(db,"SELECT * FROM vendor_orders WHERE scope=? ORDER BY accepted_at DESC LIMIT 100",scope),
   ]);
   return {
-    workspace:{id:org,name:workspace?.name ?? "Workspace",timezone:"America/New_York",demo:true,period:"2026-11"},actor,actors:ACTORS,
+    workspace:{id:org,name:workspace?.name ?? "Workspace",timezone:TIMEZONE,demo:true,period:"2026-11"},actor,actors:ACTORS,
     budgets:budgetRows.map(b=>({id:b.id,department:b.department,period:b.period,limitCents:b.limit_cents,reservedCents:b.reserved_cents,spentCents:b.spent_cents})),
     requests:requestRows.map(requestView),activity:events.map(a=>({id:String(a.id),requestId:a.request_id,actorName:a.actor_name,action:a.action,detail:a.detail,createdAt:a.created_at})),
     outbox:jobs.map(j=>({id:j.id,orderId:j.order_id,requestId:j.request_id,status:j.status,attempts:j.attempts,leaseUntil:j.lease_until,lastError:j.last_error})),
     vendorOrders:vendor.map(v=>({orderId:v.order_id,amountCents:v.amount_cents,acceptedAt:v.accepted_at})),
   };
 }
-const input = z.object({title:z.string().trim().min(3).max(120),vendor:z.string().trim().min(2).max(80),amountCents:z.number().int().min(1).max(100000000),department:z.enum(["Engineering","Design","Operations"]),category:z.enum(["Equipment","Software","Office","Infrastructure","Learning","Research","Other"]),neededBy:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>{const d=new Date(`${s}T00:00:00.000Z`);return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===s;},"Enter a valid calendar date"),description:z.string().trim().min(10).max(2000)});
+const TIMEZONE = "America/New_York";
+/** The current date where the workspace is, as YYYY-MM-DD. */
+export function workspaceToday(nowMs=Date.now()) {
+  const parts=Object.fromEntries(new Intl.DateTimeFormat("en-US",{timeZone:TIMEZONE,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(nowMs)).map(p=>[p.type,p.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+const input = z.object({title:z.string().trim().min(3).max(120),vendor:z.string().trim().min(2).max(80),amountCents:z.number().int().min(1).max(100000000),department:z.enum(["Engineering","Design","Operations"]),category:z.enum(["Equipment","Software","Office","Infrastructure","Learning","Research","Other"]),neededBy:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s=>{const d=new Date(`${s}T00:00:00.000Z`);return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===s;},"Enter a valid calendar date").refine(s=>s>=workspaceToday(),"Choose today or a later date"),description:z.string().trim().min(10).max(2000)});
 function parseInput(value: unknown) { const r=input.safeParse(value); if(!r.success) throw new DomainError("VALIDATION_ERROR",r.error.issues.map(i=>`${i.path.join(".")}: ${i.message}`).join("; "),422); return r.data; }
 function requestId(body: Payload) { if(typeof body.requestId!=="string"||body.requestId.length>80) throw new DomainError("VALIDATION_ERROR","A valid request ID is required.",422);return body.requestId; }
 function dbError(error: unknown): DomainError {
@@ -294,6 +300,10 @@ async function validateReceipt(db:Database,scope:string,raw:string,timestamp:str
   const order=await one(db,"SELECT amount_cents FROM purchase_orders WHERE scope=? AND id=?",scope,value.orderId);if(!order)throw new DomainError("NOT_FOUND","Order not found.",404);
   if(value.currency!=="USD")throw new DomainError("CURRENCY_MISMATCH","This workspace accepts USD receipts only.",422);
   if(order.amount_cents!==value.amountCents)throw new DomainError("RECEIPT_MISMATCH","Receipt amount does not match the purchase order.",422);
+  // Goods cannot arrive before the vendor has the order. The waiting job would still send it later.
+  // Vendor acceptance is never deleted, so this answer cannot go stale before the insert. It also
+  // allows a receipt while a crashed worker has not yet acknowledged an accepted order.
+  if(!await one(db,"SELECT 1 AS accepted FROM vendor_orders WHERE scope=? AND order_id=?",scope,value.orderId))throw new DomainError("NOT_DISPATCHED","The vendor has not accepted this order yet. Dispatch it first.");
   return {value,hash,duplicate:!!existing};
 }
 export async function handleReceipt(db:Database,scope:string,raw:string,timestamp:string,signature:string,nowMs=Date.now()) {

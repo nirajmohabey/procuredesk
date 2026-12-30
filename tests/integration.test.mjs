@@ -8,6 +8,8 @@ import { SQLiteD1 } from './d1-adapter.mjs';
 import { runRace } from './helpers.mjs';
 import * as service from '../work/test-build/service.mjs';
 import { consumeDispatchBatch } from '../work/test-build/queue-dispatch.mjs';
+// A date in the future, whatever day this runs.
+const NEEDED_BY = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
 const root = resolve('.');
 const servicePath = join(root, 'work', 'test-build', 'service.mjs');
@@ -44,7 +46,7 @@ async function action(f, actionName, fields = {}, actor = 'maya', idempotencyKey
   return service.executeAction(f.db, f.owner, { action: actionName, actor, org: f.org, ...fields }, idempotencyKey);
 }
 async function submitted(f, { amountCents = 7000, actor = 'maya', title = 'Test purchase' } = {}) {
-  const result = await action(f, 'create', { title, vendor: 'Test vendor', amountCents, department: 'Engineering', category: 'Equipment', neededBy: '2026-11-30', description: 'A deterministic integration test purchase.' }, actor);
+  const result = await action(f, 'create', { title, vendor: 'Test vendor', amountCents, department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY, description: 'A deterministic integration test purchase.' }, actor);
   const requestId = result.requestId;
   assert.ok(requestId, JSON.stringify(result));
   await action(f, 'submit', { requestId }, actor);
@@ -56,6 +58,13 @@ async function approved(f, options = {}) {
   const order = await f.db.prepare('SELECT * FROM purchase_orders WHERE scope=? AND request_id=?').bind(f.scope, requestId).first();
   assert.ok(order);
   return { requestId, orderId: order.id, result };
+}
+/** The vendor has the order, and no worker has acknowledged it yet. */
+async function accepted(f, options = {}) {
+  const order = await approved(f, options);
+  await f.db.prepare('INSERT INTO vendor_orders(scope,order_id,amount_cents,accepted_at) VALUES(?,?,?,?)')
+    .bind(f.scope, order.orderId, options.amountCents ?? 7000, new Date().toISOString()).run();
+  return order;
 }
 async function budget(f) { return f.db.prepare('SELECT * FROM budgets WHERE scope=? AND id=?').bind(f.scope, f.budget.id).first(); }
 async function count(f, table) { return (await f.db.prepare(`SELECT count(*) AS n FROM ${table} WHERE scope=?`).bind(f.scope).first()).n; }
@@ -184,12 +193,12 @@ test('T05: roles, draft ownership, and separation of duties are enforced server-
   await rejection(action(f, 'approve', { requestId }, 'invented-admin'), ['FORBIDDEN', 'INVALID_ACTOR']);
   const ownRequest = await submitted(f, { actor: 'alex', amountCents: 1000 });
   await rejection(action(f, 'approve', { requestId: ownRequest }, 'alex'), ['SELF_APPROVAL']);
-  const draftInput = { title: 'Owned draft', vendor: 'Test vendor', amountCents: 1000, department: 'Engineering', category: 'Equipment', neededBy: '2026-11-30', description: 'A draft that belongs to the administrator persona.' };
+  const draftInput = { title: 'Owned draft', vendor: 'Test vendor', amountCents: 1000, department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY, description: 'A draft that belongs to the administrator persona.' };
   const otherDraft = await action(f, 'create', draftInput, 'admin');
   await rejection(action(f, 'update', { ...draftInput, requestId: otherDraft.requestId }, 'alex'), ['FORBIDDEN']);
   await rejection(action(f, 'update', { ...draftInput, requestId: otherDraft.requestId }, 'maya'), ['NOT_FOUND']);
   await rejection(action(f, 'create', draftInput, 'jordan'), ['FORBIDDEN']);
-  await rejection(action(f, 'update', { requestId, title: 'Changed after submission', vendor: 'Test vendor', amountCents: 7000, department: 'Engineering', category: 'Equipment', neededBy: '2026-11-30', description: 'This edit should be rejected after submission.' }, 'maya'), ['REQUEST_IMMUTABLE']);
+  await rejection(action(f, 'update', { requestId, title: 'Changed after submission', vendor: 'Test vendor', amountCents: 7000, department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY, description: 'This edit should be rejected after submission.' }, 'maya'), ['REQUEST_IMMUTABLE']);
   assert.equal((await budget(f)).reserved_cents, 0);
 });
 
@@ -207,7 +216,7 @@ test('T06: a crash after vendor acceptance retries one persistent vendor order',
 
 test('T07/T08: concurrent duplicate early receipts transfer funds once and cannot regress', async () => {
   const f = await fixture();
-  const { requestId, orderId } = await approved(f);
+  const { requestId, orderId } = await accepted(f);
   const r = await receipt(f, orderId);
   const outcomes = await runRace(f.path, servicePath, [r.args, r.args], { receipt: true });
   assert.equal(outcomes.filter(item => item.ok).length, 2, JSON.stringify(outcomes));
@@ -221,7 +230,7 @@ test('T07/T08: concurrent duplicate early receipts transfer funds once and canno
 
 test('T09/T13: receipt validation rejects tampering and event collisions without ledger changes', async () => {
   const f = await fixture();
-  const { orderId } = await approved(f);
+  const { orderId } = await accepted(f);
   const invalidSignature = await receipt(f, orderId, {}, { signature: '00'.repeat(32) });
   await rejection(service.handleReceipt(f.db, ...invalidSignature.args), ['WEBHOOK_SIGNATURE_INVALID']);
   const expired = await receipt(f, orderId, {}, { timestamp: String(Math.floor(Date.now() / 1000) - 3600) });
@@ -243,10 +252,34 @@ test('T09/T13: receipt validation rejects tampering and event collisions without
   assert.equal((await budget(f)).spent_cents, 7000);
 });
 
+test('an order cannot be received before the vendor accepts it', async () => {
+  const f = await fixture();
+  const { orderId } = await approved(f);
+  await rejection(action(f, 'receive', { orderId }, 'alex'), ['NOT_DISPATCHED']);
+  await rejection(service.handleReceipt(f.db, ...(await receipt(f, orderId)).args), ['NOT_DISPATCHED']);
+  assert.equal(await count(f, 'receipts'), 0);
+  assert.equal((await budget(f)).reserved_cents, 7000);
+  await action(f, 'dispatch', {}, 'alex');
+  await action(f, 'receive', { orderId }, 'alex');
+  assert.equal((await budget(f)).spent_cents, 7000);
+  assert.equal(await count(f, 'vendor_orders'), 1);
+});
+
+test('a needed-by date in the past is rejected', async () => {
+  const f = await fixture();
+  const input = { title: 'Late order', vendor: 'Vendor', amountCents: 7000, department: 'Engineering', category: 'Equipment', description: 'Dated in the past' };
+  await rejection(action(f, 'create', { ...input, neededBy: '2020-01-01' }), ['VALIDATION_ERROR']);
+  await action(f, 'create', { ...input, neededBy: service.workspaceToday() });
+  assert.equal(await count(f, 'requests'), 1);
+  // 03:00 UTC is still the previous day in New York.
+  assert.equal(service.workspaceToday(Date.UTC(2026, 0, 2, 3)), '2026-01-01');
+  assert.equal(service.workspaceToday(Date.UTC(2026, 6, 2, 5)), '2026-07-02');
+});
+
 test('integer money validation rejects invalid inputs before creating a request', async () => {
   const f = await fixture();
   for (const amountCents of [0, -1, 70.5, Number.MAX_SAFE_INTEGER]) {
-    await rejection(action(f, 'create', { title: 'Invalid amount', vendor: 'Vendor', amountCents, department: 'Engineering', category: 'Equipment', neededBy: '2026-11-30', description: 'Invalid amount test' }), ['VALIDATION_ERROR', 'INVALID_INPUT']);
+    await rejection(action(f, 'create', { title: 'Invalid amount', vendor: 'Vendor', amountCents, department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY, description: 'Invalid amount test' }), ['VALIDATION_ERROR', 'INVALID_INPUT']);
   }
   assert.equal(await count(f, 'requests'), 0);
 });
@@ -347,8 +380,8 @@ test('exhausted dispatch can be requeued without delivery, then dispatched once'
 
 test('concurrent receive key reuse with changed order cannot apply both receipts', async () => {
   const f = await fixture();
-  const first = await approved(f, { amountCents: 3000 });
-  const second = await approved(f, { amountCents: 3000 });
+  const first = await accepted(f, { amountCents: 3000 });
+  const second = await accepted(f, { amountCents: 3000 });
   const idempotencyKey = key();
   const outcomes = await runRace(f.path, servicePath, [first, second].map(({ orderId }) => [f.owner, { action: 'receive', actor: 'alex', org: f.org, orderId }, idempotencyKey]));
   assert.equal(outcomes.filter(item => item.ok).length, 1, JSON.stringify(outcomes));

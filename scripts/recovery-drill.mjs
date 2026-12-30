@@ -8,6 +8,8 @@ import pg from 'pg';
 import { createPostgresDatabase } from '../src/server/postgres.ts';
 import { executeAction, ensureWorkspace, handleReceipt, processDispatch, signReceipt } from '../src/server/service.ts';
 import { consumeDispatchBatch, publishDispatchBatch } from '../src/server/queue-dispatch.ts';
+// A date in the future, whatever day this runs.
+const NEEDED_BY = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
 
 // This command creates two disposable databases on a local PostgreSQL instance.
 // Never accept the app's DATABASE_URL or dump an existing database.
@@ -81,7 +83,7 @@ async function drill() {
   const requests = [];
   for (const title of ['Workshop supplies', 'Tool replacement']) {
     const { requestId } = await act('create', 'maya', { title, amountCents: 7000, vendor: 'Test supplier',
-      department: 'Engineering', category: 'Equipment', neededBy: '2026-11-30', description: 'Recovery drill purchase.' });
+      department: 'Engineering', category: 'Equipment', neededBy: NEEDED_BY, description: 'Recovery drill purchase.' });
     await act('submit', 'maya', { requestId });
     requests.push(requestId);
   }
