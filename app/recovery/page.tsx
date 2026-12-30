@@ -3,7 +3,11 @@ import Link from "next/link";
 import evidence from "../../public/recovery-evidence.json";
 import styles from "./recovery.module.css";
 
-export const metadata: Metadata = { title: "Purchase recovery drill | ProcureDesk" };
+export const metadata: Metadata = {
+  title: "Purchase recovery drill | ProcureDesk",
+  description: "Follow a recorded PostgreSQL recovery drill from two competing purchases through a worker interruption, database restore and duplicate receipt.",
+  alternates: { canonical: "https://procuredesk-xi.vercel.app/recovery" },
+};
 const usd = (cents: number) => (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 const repo = "https://github.com/nirajmohabey/procuredesk";
 const evidenceLinks = [
